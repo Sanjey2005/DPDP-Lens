@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Popup shop</title></head>
+<body>
+<h1>Popup shop</h1>
+<p>A fake shop used only by the DPDP-Lens tests.</p>
+<script>
+  window.open("/offer", "offer", "width=300,height=200");
+  setTimeout(function () {
+    alert("Welcome");
+    confirm("Subscribe now?");
+    prompt("Your email?");
+    navigator.geolocation.getCurrentPosition(function () {});
+    if (window.Notification) Notification.requestPermission();
+  }, 100);
+</script>
+<footer><a href="/privacy">Privacy notice</a></footer>
+</body>
+</html>

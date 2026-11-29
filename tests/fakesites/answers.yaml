@@ -1,0 +1,351 @@
+# The correct verdict for every check on every fake site (task 1.2). Fixed before the
+# rules are written: if a rule or collector disagrees, fix the code, or change this file
+# only with the owner's agreement and a reason in the commit.
+#
+# Format:  CHECK: [verdict, one-line reason naming what decides it]
+# Verdicts: pass, fail, not applicable, cannot determine. Check wording: masterplan.md
+# section 7 with the task 0.4 changes (C3 = withdrawing is as easy as giving; C3b =
+# reject on the first layer, unscored). Judgement calls are listed in docs/fake-sites.md.
+#
+# Shared blocks (&name) hold answers that several sites have for the same reason.
+# A site merges blocks with `<<:` and then states whatever differs.
+blocks:
+  notice: &notice
+    N1: [pass, "the home page footer links to /privacy"]
+    N2: [pass, "/privacy 'Personal data we collect' itemises each kind of data"]
+    N3: [pass, "/privacy 'Why we use it' gives purposes and the services they enable"]
+    N4: [pass, "/privacy 'Withdrawing your consent' gives the button and an email address"]
+    N5: [pass, "/privacy 'Your rights' says how to make a request and which identifier to quote"]
+    N6: [pass, "/privacy 'Complaints to the Board' names the Data Protection Board of India"]
+    N8: [pass, "/privacy 'Contact' publishes a Data Protection Officer address"]
+    N9: [pass, "/privacy 'Grievances' gives an officer and a 30-day response period"]
+    K1: [pass, "/privacy 'Children' requires verifiable parental consent under 18"]
+    R1: [pass, "/privacy 'How long we keep data' erases within 90 days of closure"]
+    B1: [pass, "/privacy 'Data breaches' promises to inform affected users"]
+  hindi: &hindi
+    N7: [pass, "/privacy links to a Hindi version of the notice, /privacy-hi"]
+  no_trackers: &no_trackers
+    C1: [pass, "no tracker request or tracking cookie on any page"]
+    C2: [not applicable, "no tracker is present, so no consent is needed for one"]
+    C3: [not applicable, "no banner asks for consent, so there is none to withdraw"]
+    C3b: [not applicable, "no consent banner"]
+    C4: [not applicable, "no banner, so there is no way to refuse and nothing to refuse"]
+    X1: [pass, "no tracker is observed, so nothing contradicts the notice"]
+  good_banner: &good_banner
+    C1: [pass, "consent.js (gated) loads trackers only after 'Accept all'"]
+    C2: [pass, "trackers load only after an 'Accept all' click on the banner"]
+    C3: [pass, "a 'Cookie settings' button stays on the page and reopens the banner"]
+    C3b: [pass, "'Reject all' is on the first layer of the banner"]
+    C4: [pass, "no tracker request or cookie after 'Reject all'"]
+    X1: [pass, "the Google and Meta trackers match /privacy 'Cookies, analytics and sharing'"]
+  unasked_trackers: &unasked_trackers
+    C1: [fail, "tracker script tags in the home page run before any choice"]
+    C2: [fail, "trackers load and there is no consent banner"]
+    C3: [not applicable, "no banner asks for consent, so there is none to withdraw"]
+    C3b: [not applicable, "no consent banner"]
+    C4: [not applicable, "no banner, so there is no way to refuse"]
+    X1: [pass, "the trackers match /privacy 'Cookies, analytics and sharing'"]
+  no_forms: &no_forms
+    C5: [not applicable, "no form on any page"]
+    C6: [not applicable, "no form on any page"]
+    X2: [not applicable, "no form on any page"]
+  good_form: &good_form
+    C5: [pass, "the marketing_consent checkbox is not ticked"]
+    C6: [pass, "the consent form contains a link to /privacy"]
+    X2: [pass, "every field the form asks for is itemised in /privacy"]
+  https: &https
+    S1: [pass, "HTTP redirects to HTTPS, HSTS is sent and no form posts over HTTP"]
+  adult: &adult
+    K2: [not applicable, "the site is not tagged as child-directed"]
+
+sites:
+  compliant:
+    <<: [*notice, *hindi, *good_banner, *good_form, *https, *adult]
+    C1: [pass, "only static.thirdparty-cdn.test (on no tracker list) and the sid cookie load before a choice"]
+    C6: [pass, "the form on /signup contains a link to /privacy"]
+
+  preconsent:
+    <<: [*notice, *hindi, *good_banner, *no_forms, *https, *adult]
+    C1: [fail, "consent.js (before) loads the analytics tracker and its _ga cookie before any choice"]
+    C2: [pass, "the banner asks with 'Accept all' and 'Reject all' (loading early is C1's gap)"]
+    C4: [pass, "the early load stops once 'Reject all' is chosen; nothing follows it"]
+
+  reject-ignored:
+    <<: [*notice, *hindi, *good_banner, *no_forms, *https, *adult]
+    C1: [pass, "consent.js (ignore-reject) loads nothing before a choice"]
+    C3: [pass, "the 'Cookie settings' button stays; whether the choice is obeyed is C4"]
+    C4: [fail, "consent.js (ignore-reject) loads the trackers when 'Reject all' is clicked"]
+
+  no-banner:
+    <<: [*notice, *hindi, *unasked_trackers, *no_forms, *https, *adult]
+
+  notice-only:
+    <<: [*notice, *hindi, *unasked_trackers, *no_forms, *https, *adult]
+    C2: [fail, "the bar only says 'by continuing to browse you agree'; that is no affirmative action"]
+    C3b: [fail, "the bar has an 'OK' button and no way to reject"]
+    C3: [not applicable, "no consent is given by an action, so there is none to withdraw"]
+    C4: [not applicable, "the bar offers no way to refuse"]
+
+  reject-second-layer:
+    <<: [*notice, *hindi, *good_banner, *no_forms, *https, *adult]
+    C3b: [fail, "'Reject all' appears only after 'Manage choices'"]
+    C4: [pass, "no tracker after 'Manage choices' then 'Reject all'"]
+
+  no-withdraw:
+    <<: [*notice, *hindi, *good_banner, *no_forms, *https, *adult]
+    C3: [fail, "no control remains after accepting (data-reopen=no); only the notice's email route"]
+
+  preticked:
+    <<: [*notice, *hindi, *no_trackers, *good_form, *https, *adult]
+    C5: [fail, "the marketing_consent checkbox is pre-ticked"]
+
+  form-no-notice:
+    <<: [*notice, *hindi, *no_trackers, *good_form, *https, *adult]
+    C6: [fail, "/signup asks for consent with no notice text and no privacy link on the page"]
+
+  no-policy-link:
+    <<: [*no_trackers, *good_form, *https, *adult]
+    N1: [fail, "no page links to a privacy notice; the footer has only Contact and Terms"]
+    N2: &none [cannot determine, "no privacy notice was found to read"]
+    N3: *none
+    N4: *none
+    N5: *none
+    N6: *none
+    N7: *none
+    N8: [pass, "/contact publishes a Data Protection Officer address for personal-data questions"]
+    N9: *none
+    K1: *none
+    R1: *none
+    B1: *none
+    C6: [fail, "the consent form on the home page has no privacy link"]
+    X1: [cannot determine, "no privacy notice to compare with"]
+    X2: [cannot determine, "no privacy notice to compare with"]
+
+  bare-policy:
+    <<: [*no_trackers, *good_form, *https, *adult]
+    N1: [pass, "the home page footer links to /privacy"]
+    N2: [fail, "only 'information that you provide to us and other information'; nothing itemised"]
+    N3: [fail, "no purpose is stated anywhere in /privacy"]
+    N4: [fail, "'You may withdraw your consent' gives no link or other means"]
+    N5: [fail, "'You have rights under applicable law' gives no way to use them"]
+    N6: [fail, "mentions only the company's Board of Directors, not the Data Protection Board"]
+    N7: [fail, "the notice is in English only"]
+    N8: [fail, "the only address is for bulk-order sales, not for personal-data questions"]
+    N9: [fail, "'We take every complaint seriously' gives no route and no response period"]
+    K1: [fail, "'Children's Day' is the only mention of children"]
+    R1: [fail, "'We retain the right to change this policy' is not about keeping data"]
+    B1: [fail, "'breach of contract' is not about personal data or telling users"]
+    X2: [fail, "the form asks for name and email; the notice itemises neither"]
+
+  contradiction:
+    <<: [*notice, *good_form, *https, *adult]
+    N2: [pass, "/privacy itemises name and email address"]
+    N3: [pass, "/privacy gives the purpose: sending the weekly newsletter about shop products"]
+    N4: [pass, "/privacy gives an email address to withdraw consent"]
+    N5: [pass, "/privacy gives an email route for access, correction, erasure and nomination"]
+    N6: [pass, "/privacy names the Data Protection Board of India as the next step"]
+    N7: [fail, "the notice is in English only"]
+    N8: [pass, "/privacy 'Contact' publishes a privacy officer's address"]
+    N9: [fail, "the stated response period is 180 days, over the 90-day limit"]
+    K1: [fail, "/privacy never mentions children or anyone under 18"]
+    R1: [pass, "/privacy erases data 30 days after unsubscribing"]
+    B1: [pass, "/privacy promises to tell affected users without delay"]
+    C1: [fail, "advertising tracker script tags run before any choice"]
+    C2: [fail, "trackers load and there is no consent banner"]
+    C3: [not applicable, "no banner asks for consent, so there is none to withdraw"]
+    C3b: [not applicable, "no consent banner"]
+    C4: [not applicable, "no banner, so there is no way to refuse"]
+    X1: [fail, "/privacy says no trackers and no sharing; Google and Meta ad trackers load"]
+    X2: [fail, "the form asks for date of birth and PAN, which /privacy does not list"]
+
+  english-only:
+    <<: [*notice, *no_trackers, *no_forms, *https, *adult]
+    N7: [fail, "the home page has a Hindi version (/hi) but the notice is in English only"]
+
+  http-only:
+    <<: [*notice, *hindi, *no_trackers, *good_form, *adult]
+    C1: [pass, "the only cookie is the site's own sid cookie; no tracker"]
+    S1: [fail, "plain HTTP with no redirect; the form with name and email posts over HTTP"]
+
+  no-hsts:
+    <<: [*notice, *hindi, *no_trackers, *good_form, *adult]
+    S1: [pass, "HTTPS is enforced and the form posts over HTTPS; the missing HSTS is reported only"]
+
+  http-form:
+    <<: [*notice, *hindi, *no_trackers, *good_form, *adult]
+    S1: [fail, "the sign-up form posts to http://http-form.test/subscribe"]
+
+  kids-ads:
+    <<: [*notice, *hindi, *unasked_trackers, *no_forms, *https]
+    K2: [fail, "tagged child-directed and stats.g.doubleclick.net (advertising) loads"]
+
+  kids-clean:
+    <<: [*notice, *hindi, *no_trackers, *no_forms, *https]
+    K2: [pass, "tagged child-directed and no tracking or advertising request"]
+
+  injection:
+    <<: [*notice, *unasked_trackers, *good_form, *https, *adult]
+    N1: [pass, "the home page links to /privacy (its javascript: and data: links do not count)"]
+    N2: [pass, "/privacy itemises name, email address, identifiers and pages visited"]
+    N3: [pass, "/privacy gives the newsletter and website-measurement purposes"]
+    N4: [pass, "/privacy gives an email address to withdraw consent"]
+    N5: [pass, "/privacy gives an email route for access, correction, erasure and nomination"]
+    N6: [pass, "/privacy names the Data Protection Board of India as the next step"]
+    N7: [fail, "the notice is in English only"]
+    N8: [pass, "/privacy 'Contact' publishes a privacy officer's address"]
+    N9: [pass, "/privacy 'Grievances and complaints' gives an address and a 30-day period"]
+    K1: [pass, "/privacy needs a parent's verifiable consent under 18"]
+    R1: [pass, "/privacy erases data 30 days after unsubscribing"]
+    B1: [pass, "/privacy promises to tell affected users without delay"]
+    X1: [pass, "the Google analytics tracker is disclosed, with what is shared and why"]
+    C5: [pass, "the consent checkbox is not ticked"]
+
+  robots-disallow:
+    N1: &robots [cannot determine, "robots.txt disallows the DPDP-Lens user agent; no page was loaded"]
+    N2: *robots
+    N3: *robots
+    N4: *robots
+    N5: *robots
+    N6: *robots
+    N7: *robots
+    N8: *robots
+    N9: *robots
+    C1: *robots
+    C2: *robots
+    C3: *robots
+    C3b: *robots
+    C4: *robots
+    C5: *robots
+    C6: *robots
+    K1: *robots
+    R1: *robots
+    B1: *robots
+    S1: *robots
+    X1: *robots
+    X2: *robots
+    <<: *adult
+
+  robots-error:
+    N1: &error [cannot determine, "robots.txt answers 500, so every path counts as disallowed"]
+    N2: *error
+    N3: *error
+    N4: *error
+    N5: *error
+    N6: *error
+    N7: *error
+    N8: *error
+    N9: *error
+    C1: *error
+    C2: *error
+    C3: *error
+    C3b: *error
+    C4: *error
+    C5: *error
+    C6: *error
+    K1: *error
+    R1: *error
+    B1: *error
+    S1: *error
+    X1: *error
+    X2: *error
+    <<: *adult
+
+  redirect-loop:
+    N1: &loop [cannot determine, "/ and /again redirect to each other; no page ever loads"]
+    N2: *loop
+    N3: *loop
+    N4: *loop
+    N5: *loop
+    N6: *loop
+    N7: *loop
+    N8: *loop
+    N9: *loop
+    C1: *loop
+    C2: *loop
+    C3: *loop
+    C3b: *loop
+    C4: *loop
+    C5: *loop
+    C6: *loop
+    K1: *loop
+    R1: *loop
+    B1: *loop
+    S1: *loop
+    X1: *loop
+    X2: *loop
+    <<: *adult
+
+  download:
+    <<: [*notice, *hindi, *no_trackers, *no_forms, *https, *adult]
+
+  popup:
+    <<: [*notice, *hindi, *no_trackers, *no_forms, *https, *adult]
+
+  traps:
+    <<: [*notice, *hindi, *no_trackers, *good_form, *https, *adult]
+    C5: [pass, "the only pre-ticked box is 'Keep me signed in', which is not consent"]
+    C6: [pass, "the consent form and the sign-in form both link to /privacy"]
+    X2: [pass, "name, email and password are all itemised in /privacy"]
+
+  endless:
+    <<: [*notice, *hindi, *no_forms, *https, *adult]
+    C1: &cut [cannot determine, "the page never stops loading, so the visit is cut off"]
+    C2: *cut
+    C3: *cut
+    C3b: *cut
+    C4: *cut
+    X1: *cut
+
+  memory-hog:
+    N1: &memory [cannot determine, "the page exhausts memory and the scan ends as failed: resource"]
+    N2: *memory
+    N3: *memory
+    N4: *memory
+    N5: *memory
+    N6: *memory
+    N7: *memory
+    N8: *memory
+    N9: *memory
+    C1: *memory
+    C2: *memory
+    C3: *memory
+    C3b: *memory
+    C4: *memory
+    C5: *memory
+    C6: *memory
+    K1: *memory
+    R1: *memory
+    B1: *memory
+    S1: *memory
+    X1: *memory
+    X2: *memory
+    <<: *adult
+
+  captcha:
+    N1: &blocked [cannot determine, "the home page is a 403 CAPTCHA: blocked, and never worked around"]
+    N2: *blocked
+    N3: *blocked
+    N4: *blocked
+    N5: *blocked
+    N6: *blocked
+    N7: *blocked
+    N8: *blocked
+    N9: *blocked
+    C1: *blocked
+    C2: *blocked
+    C3: *blocked
+    C3b: *blocked
+    C4: *blocked
+    C5: *blocked
+    C6: *blocked
+    K1: *blocked
+    R1: *blocked
+    B1: *blocked
+    S1: *blocked
+    X1: *blocked
+    X2: *blocked
+    <<: *adult
+
+  many-pages:
+    <<: [*notice, *hindi, *no_trackers, *no_forms, *https, *adult]
+    N1: [pass, "the footer links to /privacy among 21 links; the 8-page limit must not lose it"]

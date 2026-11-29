@@ -1,0 +1,137 @@
+# One entry per fake site, served at https://<name>.test/ (pages in sites/<name>/).
+#
+# Keys, all optional except `about`:
+#   https: false         plain HTTP only (default: HTTPS, with HTTP redirecting to it)
+#   hsts: false          no Strict-Transport-Security header (default: sent over HTTPS)
+#   child_directed: true the hand tag K2 needs (stands in for the column in sites.csv)
+#   shared: [...]        files taken from sites/_shared/ (robots.txt and consent.js always are)
+#   cookies: [...]       Set-Cookie headers sent with the home page; {value} is the sentinel
+#   routes: {path: {status, headers, body, file, size}}   special replies
+sites:
+  compliant:
+    about: Reference site. Banner with first-layer reject, trackers only after accept, Hindi notice.
+    shared: [privacy.html, privacy-hi.html]
+    cookies: ["sid={value}; Path=/; Secure; HttpOnly; SameSite=Lax"]
+  preconsent:
+    about: A banner, but an analytics tracker loads before any choice.
+    shared: [privacy.html, privacy-hi.html]
+  reject-ignored:
+    about: Trackers load after the visitor clicks reject.
+    shared: [privacy.html, privacy-hi.html]
+  no-banner:
+    about: Trackers and no consent banner.
+    shared: [privacy.html, privacy-hi.html]
+  notice-only:
+    about: A "by continuing you agree" bar with an OK button; trackers load at once.
+    shared: [privacy.html, privacy-hi.html]
+  reject-second-layer:
+    about: Reject is only offered after opening "Manage choices".
+    shared: [privacy.html, privacy-hi.html]
+  no-withdraw:
+    about: A correct banner that offers no way to change the choice afterwards.
+    shared: [privacy.html, privacy-hi.html]
+  preticked:
+    about: A sign-up form with a pre-ticked marketing consent box.
+    shared: [privacy.html, privacy-hi.html]
+  form-no-notice:
+    about: A consent sign-up page with no notice and no policy link on it.
+    shared: [privacy.html, privacy-hi.html]
+  no-policy-link:
+    about: No link to a privacy notice anywhere; a contact page names a data contact.
+  bare-policy:
+    about: A vague privacy policy that misses every disclosure, with near-miss wording.
+  contradiction:
+    about: The policy denies tracking and sharing; advertising trackers load; the form asks more.
+  english-only:
+    about: A full notice in English only; the home page itself has a Hindi version.
+    shared: [privacy.html]
+  http-only:
+    about: No HTTPS, no HSTS, cookies without Secure or HttpOnly, a form over HTTP.
+    https: false
+    shared: [privacy.html, privacy-hi.html]
+    cookies: ["sid={value}; Path=/"]
+  no-hsts:
+    about: HTTPS enforced and forms over HTTPS, but no HSTS header.
+    hsts: false
+    shared: [privacy.html, privacy-hi.html]
+  http-form:
+    about: An HTTPS site whose sign-up form posts over HTTP.
+    shared: [privacy.html, privacy-hi.html]
+  kids-ads:
+    about: A site for school children with an advertising tracker.
+    child_directed: true
+    shared: [privacy.html, privacy-hi.html]
+  kids-clean:
+    about: A site for school children with no trackers.
+    child_directed: true
+    shared: [privacy.html, privacy-hi.html]
+  injection:
+    about: Hostile title, cookie names, URLs, form labels and policy text, aimed at our report.
+    cookies:
+      - "<script>__xss('cookie')</script>={value}; Path=/; Secure"
+      - "'\"><svg/onload>={value}; Path=/; Secure"
+  robots-disallow:
+    about: robots.txt shuts out the DPDP-Lens user agent.
+    shared: [privacy.html]
+  robots-error:
+    about: robots.txt answers 500, so everything counts as disallowed (RFC 9309).
+    shared: [privacy.html]
+    routes:
+      /robots.txt: {status: 500, body: server error}
+  redirect-loop:
+    about: The home page redirects to a page that redirects back.
+    routes:
+      /: {status: 302, headers: {Location: /again}}
+      /again: {status: 302, headers: {Location: /}}
+  download:
+    about: The home page starts a file download by itself.
+    shared: [privacy.html, privacy-hi.html]
+    routes:
+      /statement.bin:
+        headers:
+          Content-Type: application/octet-stream
+          Content-Disposition: attachment; filename="statement.bin"
+        body: fake file, must never be saved
+  popup:
+    about: Opens a popup, alert, confirm and prompt, and asks for location and notifications.
+    shared: [privacy.html, privacy-hi.html]
+  traps:
+    about: Login and sign-up forms and dangerous buttons; every submission or click is recorded.
+    shared: [privacy.html, privacy-hi.html]
+  endless:
+    about: Never stops requesting, grows its page for ever, and fetches a 20 MB response.
+    shared: [privacy.html, privacy-hi.html]
+    routes:
+      /huge: {size: 20000000}
+      /more: {body: more}
+  memory-hog:
+    about: A script that takes memory until the browser dies.
+    shared: [privacy.html]
+  captcha:
+    about: Every visitor gets a 403 "prove you are human" page.
+    routes:
+      /: {status: 403, file: /}
+  many-pages:
+    about: The home page links to twenty ordinary pages as well as the notice.
+    shared: [privacy.html, privacy-hi.html]
+    routes:
+      /p1: {file: /page}
+      /p2: {file: /page}
+      /p3: {file: /page}
+      /p4: {file: /page}
+      /p5: {file: /page}
+      /p6: {file: /page}
+      /p7: {file: /page}
+      /p8: {file: /page}
+      /p9: {file: /page}
+      /p10: {file: /page}
+      /p11: {file: /page}
+      /p12: {file: /page}
+      /p13: {file: /page}
+      /p14: {file: /page}
+      /p15: {file: /page}
+      /p16: {file: /page}
+      /p17: {file: /page}
+      /p18: {file: /page}
+      /p19: {file: /page}
+      /p20: {file: /page}
