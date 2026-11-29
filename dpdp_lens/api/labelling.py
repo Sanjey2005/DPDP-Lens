@@ -118,7 +118,7 @@ def labeller_of(user: dict) -> str:
 
 
 def labels_file(labeller: str) -> Path:
-    return Path(os.environ.get("DPDP_LABELS_DIR") or "data/labels") / f"{labeller}.csv"
+    return Path(os.environ.get("DPDP_LABELS_DIR") or "results/raw/labels") / f"{labeller}.csv"
 
 
 def guard(value: str) -> str:
