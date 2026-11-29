@@ -353,10 +353,10 @@ At most 4 workers at once. A task can start when everything under "needs" is don
   **Done when:** migrations run up and down cleanly in a test.
 - [ ] **2.2 Job queue and workers** · Claude (opus · high) · needs 2.1
   Jobs claimed safely by many workers, retries with back-off, per-site rate limit, time limits, failures stored with a reason. `docker compose up --scale worker=N`.
-  **Done when:** a test with 8 workers shows no job taken twice, and a killed worker's job is picked up again.
+  **Done when:** a test with 8 workers shows no job taken twice, and a killed worker's job is picked up again. A scan whose stored evidence passes a fixed size cap is stopped and marked failed with that reason, shown by a test.
 - [ ] **2.3 API, sign-in, per-user isolation, scan limit** · Claude (opus · high) · needs 2.1
   Submit a scan, check status, fetch a report, fetch aggregates. Hashed passwords. Sign-up needs an invite code. Each user has a daily scan limit. Every query is limited to the owner. Aggregates are built only from the study data set, never from other users' private scans.
-  **Done when:** tests show user B cannot read or list user A's scans, reports or evidence files; the aggregates contain nothing from a private scan; a user over the limit is refused.
+  **Done when:** tests show user B cannot read or list user A's scans, reports or evidence files; the aggregates contain nothing from a private scan; a user over the limit is refused. Also: repeated failed sign-ins for one account or address are slowed and then refused for a while; every state-changing request needs an anti-forgery (CSRF) token and a test shows a forged request is refused; a site on the deny list (`data/deny-list.txt`, kept out of git, for sites that ask not to be scanned) is refused at the API and again in the collector.
 - [ ] **2.4 Audit log** · Claude (opus · high) · needs 2.3
   Every action (sign-in, scan submitted, report viewed, refusal, purge) written to an append-only log.
   **Done when:** a test for each action finds its audit row, and an attempt to change or delete a row fails.
@@ -365,7 +365,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
   **Done when:** tests run from inside the browser container show that a direct connection to a public address, to the database and to the API each fail, and that a normal public page still loads through the proxy.
 - [ ] **2.6 Request-forgery tests and URL validation** · Claude (opus · high) · needs 2.3, 2.4, 2.5
   URLs are validated at the API and again on every redirect.
-  **Done when:** each of these is blocked and appears in the audit log: localhost, 169.254.169.254, an internal service name, IPv6 loopback and mapped forms, a redirect to a private address, a hostname that resolves to a private address, a WebSocket to a private address.
+  **Done when:** each of these is blocked and appears in the audit log: localhost, 169.254.169.254, an internal service name, IPv6 loopback and mapped forms, a redirect to a private address, a hostname that resolves to a private address, a WebSocket to a private address. DNS rebinding is covered by a local test DNS server that answers with a public address first and a private one second; the second connection is blocked.
 
 ### Phase 3 — Web app, model path, Android (Sun 6 – Tue 8 Dec)
 
@@ -380,7 +380,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
   **Done when:** a test with two versions of a fake site shows the right three lists.
 - [ ] **3.4 Analytics dashboard, method page, static export** · Claude (opus · high) · needs 2.3
   Readiness distribution, rate per check beside its measured precision and recall, sector comparison with confidence intervals, most common gaps, policy-versus-practice contradictions. A method page: sample, failures, limits. `dpdp export-static` writes a site for GitHub Pages.
-  **Done when:** it renders from seeded data, and a test finds no domain (including `www.` and subdomain forms) and no site name from `sites.csv` in the export. The same test runs again on the real export in 4.6, 4.7 and 5.1.
+  **Done when:** it renders from seeded data, and a test finds no domain (including `www.` and subdomain forms) and no site name from `sites.csv` in the export. The same test runs again on the real export in 4.6, 4.7 and 5.1. No public figure is shown for a group of fewer than 5 sites; a test with a group of 4 shows it suppressed.
 - [ ] **3.5 Retrieval, NLI check and entailment gate** · Claude (opus · high) · needs 1.7
   Passage retrieval with a small embedding model and a small NLI model, both on CPU. The gate accepts a claim only if its quote exists in the text and supports the claim.
   **Done when:** tests reject an invented quote, reject a real quote that does not support the claim, and cover "absent" cases.
@@ -421,7 +421,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
   **Done when:** app results appear in the dashboard, aggregate only, and the no-site-names test passes again.
 - [ ] **4.8 Security tests complete, with a generated status report** · Claude (opus · high) · needs 2.6, 3.1
   A test for every threat-model row. `make security-report` builds the status table from the test run.
-  **Done when:** the generated table shows a passing test on every row, and leftover risks are written into the threat model.
+  **Done when:** the generated table shows a passing test on every row, and leftover risks are written into the threat model. Includes an opus security review of the report page (it shows content copied from scanned sites) before Phase 5 puts it online; its findings are fixed or written down.
 - [ ] **4.9 Supply-chain and data checks** · Claude (opus · high)
   Dependency audit, secret scan, a check that stored evidence holds no cookie values or personal data, and `dpdp purge` for old evidence.
   **Done when:** all four run from one command and pass; purge is covered by a test and writes an audit row.
