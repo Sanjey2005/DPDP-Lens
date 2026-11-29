@@ -1,0 +1,38 @@
+"""The PostgreSQL database: connection URL and migrations.
+
+The schema lives in the Alembic migrations under ``migrations/versions``; see
+``docs/how-it-works/database.md``. Evidence files stay on disk, named by their sha256,
+and the database refers to them by that hash.
+"""
+
+import os
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+
+MIGRATIONS = Path(__file__).parent / "migrations"
+
+
+def database_url() -> str:
+    """The app's database URL, from ``DPDP_DATABASE_URL`` (see ``.env.example``)."""
+    url = os.environ.get("DPDP_DATABASE_URL")
+    if not url:
+        raise RuntimeError("DPDP_DATABASE_URL is not set")
+    return url
+
+
+def alembic_config(url: str | None = None) -> Config:
+    cfg = Config()
+    cfg.set_main_option("script_location", str(MIGRATIONS))
+    # ConfigParser treats % as interpolation, so a password with % must be escaped.
+    cfg.set_main_option("sqlalchemy.url", (url or database_url()).replace("%", "%%"))
+    return cfg
+
+
+def upgrade(url: str | None = None, revision: str = "head") -> None:
+    command.upgrade(alembic_config(url), revision)
+
+
+def downgrade(url: str | None = None, revision: str = "base") -> None:
+    command.downgrade(alembic_config(url), revision)

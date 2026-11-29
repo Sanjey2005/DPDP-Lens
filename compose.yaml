@@ -1,0 +1,20 @@
+# Task 2.1: the database only. Task 2.2 adds the worker and the rest.
+# Start: docker compose up -d db   (values from .env; see .env.example)
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dpdp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-dpdp}
+    ports:
+      - "127.0.0.1:${DPDP_DB_PORT:-5433}:5432"  # localhost only; 5432 is the system Postgres
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      retries: 10
+
+volumes:
+  db-data:
