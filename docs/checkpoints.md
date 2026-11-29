@@ -30,4 +30,10 @@ Kept current by the Phase 1 orchestrator. Your notes on the real-site reports go
 ### Plan gaps found (tasks cannot be added before a checkpoint)
 From `docs/threat-model.md`: DNS-rebinding test server; sign-in throttling (2.3); CSRF tokens and cookie flags (3.1); evidence size cap per scan; a log of the scanner's own actions (2.4 lists user actions only); a deny list for sites that ask us not to scan; a minimum group size on public figures (3.4). The hostile fake sites were folded into 1.2.
 
+### Reports ready for you
+`dpdp audit` was run once on each of your four sites (Sun 29 Nov). Open `evidence/checkpoint1/r1`–`r4/report.html` in a browser (git-ignored, local only). r1 is the government site, r2 e-commerce, r3 news, r4 your own site.
+- r1: blocked by the site (403), so every check is "cannot determine". Recorded, not retried.
+- r3: the first run took a news article for the privacy policy, so the policy checks failed wrongly. Fixed (policy link choice plus a check that the page really is a policy, with a new fake site); r3 was re-run after the fix.
+- r4: no privacy policy found, so N1 fails and the policy checks are "cannot determine".
+
 ### Your notes on the real-site reports

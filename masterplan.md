@@ -13,9 +13,9 @@ Owners used below: **You** (Sanjey), **Team** (the other three members), **Claud
 
 Updated Sun 29 Nov 2026, night, by the Phase 1 orchestrator. The orchestrator chat keeps this block current (see `ORCHESTRATOR.md`).
 
-- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), and all of Phase 1 (1.1–1.11). 1,125 tests pass locally (about 8 minutes, mostly browser tests); ruff clean. CI now installs the Playwright browser; it has not run on GitHub yet.
+- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), and all of Phase 1 (1.1–1.11). 1,136 tests pass locally (about 8 minutes, mostly browser tests); ruff clean. CI now installs the Playwright browser; it has not run on GitHub yet.
 - **What works:** `uv run dpdp audit <url> [--fail-on serious]` scans a site within the responsible-scanning limits, applies rule set 0.3.0 (23 checks plus indicators) and writes `report.json` and `report.html` (score, coverage, fixes, evidence). All 29 fake sites match the answer table (667 verdicts).
-- **Checkpoint 1 (Thu 3 Dec) is ready.** Your items, the decisions made on your behalf and the plan gaps are in `docs/checkpoints.md`. Reports for your four sites are in `evidence/checkpoint1/r1`–`r4` (git-ignored).
+- **Checkpoint 1 (Thu 3 Dec) is ready.** Your items, the decisions made on your behalf and the plan gaps are in `docs/checkpoints.md`. Reports for your four sites are in `evidence/checkpoint1/r1`–`r4` (git-ignored); a policy-link bug found in them is fixed.
 - **Built and merged, unticked until your check at Checkpoint 1:** 0.7 site list, 1.2 answer table, 1.3 real-site evidence, 1.7 policy spot-check, 1.8 codebook test. Tick each when you agree.
 - **Kept out of git (local only):** `data/sites.csv`, `data/sampling/`, `data/policies/` (six saved real policies), `evidence/`.
 - **Next:** Phase 2 (platform and security) from task 2.1, in a new orchestrator chat.
