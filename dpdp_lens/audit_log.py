@@ -2,7 +2,7 @@
 
 The table and the trigger that refuses UPDATE, DELETE and TRUNCATE are in migration
 0001. Never put passwords, invite codes, session or anti-forgery tokens, cookie values,
-a failed sign-in's e-mail, or a scanned site's name into a row. Docs:
+an e-mail (not even hashed), a raw request path, or a scanned site's name into a row. Docs:
 docs/how-it-works/audit-log.md.
 """
 
@@ -17,17 +17,18 @@ ACTIONS = frozenset(
         "sign-up",  # an account was made with an invite (actor: the new user)
         "sign-up-refused",  # detail.reason: invite (bad, used or expired) or email-taken
         "sign-in",  # actor: the user
-        "sign-in-failed",  # wrong e-mail or password; detail.email_hash, no actor
-        "sign-in-refused",  # slowed or locked; detail.email_hash, detail.wait (s)
+        "sign-in-failed",  # wrong e-mail or password; actor: the account, if one exists
+        "sign-in-refused",  # slowed or locked; actor as above; detail.wait (s)
         "sign-out",  # actor: the session's user, if the session still existed
-        "csrf-refused",  # missing or wrong anti-forgery token; detail.method, .path
+        "csrf-refused",  # missing or wrong anti-forgery token; detail.method, .route
         "scan-submitted",  # target: the new scan id
         "scan-refused",  # detail.reason: bad-url, deny-list or daily-limit
         "not-found",  # not the user's scan, or no such scan or file; detail.route
         "report-viewed",  # target: the scan id
+        "report-refused",  # the report is not ready yet; detail.reason: not-ready
         "evidence-viewed",  # target: the scan id; detail.name: the evidence file name
         "purge",  # detail.scope: scan (target: its id) or evidence (detail.rows, .files)
-        "purge-refused",  # a running scan cannot be deleted; detail.reason: running
+        "purge-refused",  # the scan or its job is running; detail.reason: running
     }
 )
 

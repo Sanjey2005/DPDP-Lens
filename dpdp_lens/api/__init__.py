@@ -175,10 +175,14 @@ def create_app(
     @app.get("/api/scans/{scan_id}/report")
     def scan_report(scan_id: UUID, request: Request, user: User):
         report = owned_scan(request, scan_id, user, "report", "report")["report"]
+        with engine(request).begin() as c:
+            if report is None:
+                log(c, request, "report-refused", actor=user["id"],
+                    target=str(scan_id), reason="not-ready")  # fmt: skip
+            else:
+                log(c, request, "report-viewed", actor=user["id"], target=str(scan_id))
         if report is None:
             raise HTTPException(404, "the report is not ready")
-        with engine(request).begin() as c:
-            log(c, request, "report-viewed", actor=user["id"], target=str(scan_id))
         return report
 
     @app.delete("/api/scans/{scan_id}")
@@ -187,14 +191,26 @@ def create_app(
 
         The evidence files stay until ``dpdp purge``, which removes those no scan links.
         """
+        params = {"s": scan_id, "u": user["id"]}
         with engine(request).begin() as c:
-            # Locked, so a worker cannot start the scan between this check and the delete.
+            # Locked in the worker's order, job then scan (no deadlock), so a worker cannot
+            # start the scan between this check and the delete. A scan may have no job.
+            job = c.execute(
+                text(
+                    "SELECT j.status FROM jobs j JOIN scans s ON s.id = j.scan_id"
+                    " WHERE j.scan_id = :s AND s.user_id = :u FOR UPDATE OF j"
+                ),
+                params,
+            ).scalar()
             status = c.execute(
                 text(
                     "SELECT status FROM scans WHERE id = :s AND user_id = :u FOR UPDATE"
                 ),
-                {"s": scan_id, "u": user["id"]},
+                params,
             ).scalar()
+            # A cancelled scan can still have a running job until its worker stops.
+            if status is not None and "running" in (status, job):
+                status = "running"
             if status is None:
                 not_found(c, request, user, scan_id, "delete")
             elif status == "running":

@@ -167,7 +167,8 @@ async def csrf_protect(request: Request) -> None:
             request,
             "csrf-refused",
             method=request.method,
-            path=request.url.path,
+            # The route template (/api/scans/{scan_id}), never the raw path.
+            route=getattr(request.scope.get("route"), "path", "unrouted"),
         )
         raise HTTPException(403, "missing or wrong anti-forgery token")
 
@@ -309,20 +310,23 @@ def sign_in(body: Credentials, request: Request, response: Response):
                 {"k": key},
             )
         wait = sign_in_wait(c, email_hash, address)
-        if wait:
-            log(c, request, "sign-in-refused", email_hash=email_hash, wait=wait)
-        else:
-            user = (
-                c.execute(
-                    text(
-                        "SELECT id, password_hash FROM users"
-                        " WHERE lower(email) = lower(:e) AND NOT disabled"
-                    ),
-                    {"e": body.email.strip()},
-                )
-                .mappings()
-                .first()
+        # Looked up on every attempt, refused or not, so the time is the same whether or
+        # not the e-mail has an account. The audit row names the account, never the e-mail.
+        user = (
+            c.execute(
+                text(
+                    "SELECT id, password_hash FROM users"
+                    " WHERE lower(email) = lower(:e) AND NOT disabled"
+                ),
+                {"e": body.email.strip()},
             )
+            .mappings()
+            .first()
+        )
+        actor = user["id"] if user else None
+        if wait:
+            log(c, request, "sign-in-refused", actor=actor, wait=wait)
+        else:
             ok = verify_password(
                 body.password, user["password_hash"] if user else DUMMY_HASH
             )
@@ -335,7 +339,7 @@ def sign_in(body: Credentials, request: Request, response: Response):
                 csrf = start_session(c, user["id"], response)
                 log(c, request, "sign-in", actor=user["id"])
             else:
-                log(c, request, "sign-in-failed", email_hash=email_hash)
+                log(c, request, "sign-in-failed", actor=actor)
                 # ponytail: old rows go on each failure; a timed clean-up if this grows.
                 c.execute(
                     text(

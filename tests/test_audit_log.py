@@ -113,31 +113,52 @@ def test_refused_sign_ups_are_logged_without_the_code_or_email(app):
     assert "no-such-code" not in text_of_log and "@example.test" not in text_of_log
 
 
-def test_failed_and_throttled_sign_ins_store_only_an_email_hash(app):
+def test_failed_and_throttled_sign_ins_name_the_account_never_the_email(app):
     sign_up(app, "a@example.test")
+    me = user_id(app, "a@example.test")
     c = client(app)
     for _ in range(5):
         assert sign_in(c, "A@example.test", "wrong password").status_code == 401
     assert sign_in(c, "a@example.test", "wrong password").status_code == 429
-    email_hash = hashlib.sha256(b"a@example.test").hexdigest()
     failed, refused = log(app, "sign-in-failed"), log(app, "sign-in-refused")
     assert len(failed) == 5 and len(refused) == 1
-    assert all(r["detail"] == {"email_hash": email_hash} for r in failed)
-    assert refused[0]["detail"]["email_hash"] == email_hash
-    assert refused[0]["detail"]["wait"] > 0
-    assert all(r["actor_user_id"] is None for r in failed + refused)
+    assert all(r["detail"] == {} and r["actor_user_id"] == me for r in failed)
+    assert refused[0]["actor_user_id"] == me
+    assert list(refused[0]["detail"]) == ["wait"] and refused[0]["detail"]["wait"] > 0
     text_of_log = str(log(app))
     assert "wrong password" not in text_of_log and "@example.test" not in text_of_log
+    assert hashlib.sha256(b"a@example.test").hexdigest() not in text_of_log
+
+
+def test_an_unknown_email_gets_the_same_reply_and_no_actor(app):
+    sign_up(app, "a@example.test")
+    known = sign_in(client(app, "203.0.113.2"), "a@example.test", "wrong password")
+    unknown = sign_in(client(app, "203.0.113.3"), "nobody@example.test", "wrong pw")
+    assert (known.status_code, known.json()) == (unknown.status_code, unknown.json())
+    for _ in range(5):
+        sign_in(client(app, "203.0.113.3"), "nobody@example.test", "wrong pw")
+    assert (
+        sign_in(client(app, "203.0.113.3"), "nobody@example.test", "x").status_code
+        == 429
+    )
+    rows = [r for r in log(app) if r["ip"] == "203.0.113.3"]
+    assert {r["action"] for r in rows} == {"sign-in-failed", "sign-in-refused"}
+    assert all(r["actor_user_id"] is None for r in rows)
+    assert hashlib.sha256(b"nobody@example.test").hexdigest() not in str(rows)
 
 
 def test_a_bad_csrf_token_is_logged(app):
     a = sign_up(app, "a@example.test")
     a.headers[CSRF_HEADER] = "forged"
     assert submit(a).status_code == 403
-    (row,) = log(app, "csrf-refused")
-    assert row["detail"] == {"method": "POST", "path": "/api/scans"}
-    assert row["ip"] == ADDRESS
-    assert "forged" not in str(row)
+    scan = "00000000-0000-0000-0000-000000000001"
+    assert a.delete(f"/api/scans/{scan}").status_code == 403
+    first, second = log(app, "csrf-refused")
+    assert first["detail"] == {"method": "POST", "route": "/api/scans"}
+    # The route template, never the raw path with its ids.
+    assert second["detail"] == {"method": "DELETE", "route": "/api/scans/{scan_id}"}
+    assert first["ip"] == ADDRESS
+    assert "forged" not in str(log(app))
 
 
 # --- scans ---
@@ -172,6 +193,12 @@ def test_report_and_evidence_views_and_other_users_scans_are_logged(app):
         s=scan)  # fmt: skip
     assert a.get(f"/api/scans/{scan}/report").status_code == 200
     assert a.get(f"/api/scans/{scan}/evidence/shot.png").status_code == 200
+    sql(app, "UPDATE scans SET report = NULL")
+    assert a.get(f"/api/scans/{scan}/report").status_code == 404  # not ready
+    (not_ready,) = log(app, "report-refused")
+    assert not_ready["target"] == scan and not_ready["detail"] == {
+        "reason": "not-ready"
+    }
     (report,) = log(app, "report-viewed")
     (evidence,) = log(app, "evidence-viewed")
     assert report["target"] == evidence["target"] == scan
@@ -226,16 +253,40 @@ def test_a_running_scan_cannot_be_deleted(app):
     assert log(app, "purge") == []
 
 
+RUN_JOB = "UPDATE jobs SET status = 'running', locked_by = 'w1', locked_at = now()"
+
+
+def test_a_cancelled_scan_with_a_running_job_cannot_be_deleted(app):
+    a = sign_up(app, "a@example.test")
+    scan = submit(a).json()["id"]
+    sql(app, "UPDATE scans SET status = 'cancelled'")
+    sql(app, RUN_JOB)
+    assert a.delete(f"/api/scans/{scan}").status_code == 409
+    assert sql(app, "SELECT count(*) FROM scans")[0][0] == 1
+    sql(app, "DELETE FROM jobs")  # a scan with no job row can still be deleted
+    assert a.delete(f"/api/scans/{scan}").status_code == 200
+    assert sql(app, "SELECT count(*) FROM scans")[0][0] == 0
+
+
 def test_a_scan_started_during_the_delete_is_kept(app):
-    """The delete waits on the scan row's lock, then sees the committed 'running'."""
+    """The delete locks the job, then the scan, as the worker does: no deadlock.
+
+    A worker holds the job lock, then locks the scan and starts it. The delete waits on
+    the job lock without having taken the scan's, then sees the job running.
+    """
     a = sign_up(app, "a@example.test")
     scan = submit(a).json()["id"]
     with ThreadPoolExecutor(1) as pool, app.state.engine.connect() as worker:
         tx = worker.begin()
-        worker.execute(text("UPDATE scans SET status = 'running'"))  # holds the lock
+        worker.execute(text("SET LOCAL lock_timeout = '3s'"))
+        worker.execute(text("SELECT 1 FROM jobs FOR UPDATE"))
         pending = pool.submit(a.delete, f"/api/scans/{scan}")
         time.sleep(0.5)
-        assert not pending.done()  # blocked on the row lock
+        assert not pending.done()  # waiting on the job's lock
+        # The worker can still lock the scan: the delete has not taken it out of order.
+        worker.execute(text("SELECT 1 FROM scans FOR UPDATE"))
+        worker.execute(text(RUN_JOB))
+        worker.execute(text("UPDATE scans SET status = 'running'"))
         tx.commit()
         assert pending.result(timeout=10).status_code == 409
     assert sql(app, "SELECT count(*) FROM scans")[0][0] == 1
