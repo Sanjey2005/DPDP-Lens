@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
 
 from dpdp_lens import __version__, db, denylist
-from dpdp_lens.api.auth import User, csrf_protect, engine, router
+from dpdp_lens.api.auth import User, csrf_protect, engine, log, log_refusal, router
 
 # Only these types are served as themselves; anything else (a saved HTML page from a
 # scanned site, say) goes out as a download, so it can never run on our origin.
@@ -62,8 +62,15 @@ class ScanRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
 
 
-def owned_scan(request: Request, scan_id: UUID, user: dict, columns: str) -> dict:
-    with engine(request).connect() as c:
+def not_found(c, request: Request, user: dict, scan_id: UUID, route: str) -> None:
+    """Audit a scan that is not this user's (or not there); the caller raises 404."""
+    log(c, request, "not-found", actor=user["id"], target=str(scan_id), route=route)
+
+
+def owned_scan(
+    request: Request, scan_id: UUID, user: dict, columns: str, route: str
+) -> dict:
+    with engine(request).begin() as c:
         row = (
             c.execute(
                 text(f"SELECT {columns} FROM scans WHERE id = :s AND user_id = :u"),
@@ -72,6 +79,8 @@ def owned_scan(request: Request, scan_id: UUID, user: dict, columns: str) -> dic
             .mappings()
             .first()
         )
+        if row is None:
+            not_found(c, request, user, scan_id, route)
     if row is None:
         raise HTTPException(404, NOT_FOUND)
     return dict(row)
@@ -96,11 +105,13 @@ def create_app(
         """Queue a private scan. Basic URL checks only; full validation is task 2.6."""
         checked = canonical_url(body.url.strip())
         if checked is None:
+            log_refusal(request, "scan-refused", actor=user["id"], reason="bad-url")
             raise HTTPException(
                 400, "give a plain http:// or https:// address with a host"
             )
         url, host = checked
         if denylist.denied(host, denylist.load()):
+            log_refusal(request, "scan-refused", actor=user["id"], reason="deny-list")
             raise HTTPException(403, "this site asked not to be scanned")
         scan_id = None
         with engine(request).begin() as c:
@@ -127,6 +138,9 @@ def create_app(
                     text("INSERT INTO jobs (scan_id, site_host) VALUES (:s, :h)"),
                     {"s": scan_id, "h": host},
                 )
+                log(c, request, "scan-submitted", actor=user["id"], target=str(scan_id))
+            else:
+                log(c, request, "scan-refused", actor=user["id"], reason="daily-limit")
         if scan_id is None:
             raise HTTPException(
                 429, f"daily scan limit of {limit} reached; try tomorrow"
@@ -155,20 +169,43 @@ def create_app(
             "id, kind, target_url, status, ruleset_version, pipeline_version, score,"
             " coverage_determined, coverage_total, failure_reason, created_at,"
             " started_at, finished_at",
+            "status",
         )
 
     @app.get("/api/scans/{scan_id}/report")
     def scan_report(scan_id: UUID, request: Request, user: User):
-        report = owned_scan(request, scan_id, user, "report")["report"]
+        report = owned_scan(request, scan_id, user, "report", "report")["report"]
         if report is None:
             raise HTTPException(404, "the report is not ready")
+        with engine(request).begin() as c:
+            log(c, request, "report-viewed", actor=user["id"], target=str(scan_id))
         return report
+
+    @app.delete("/api/scans/{scan_id}")
+    def delete_scan(scan_id: UUID, request: Request, user: User):
+        """Purge my scan: its pages, verdicts, job and evidence links go with it.
+
+        The evidence files stay until ``dpdp purge``, which removes those no scan links.
+        """
+        with engine(request).begin() as c:
+            deleted = c.execute(
+                text("DELETE FROM scans WHERE id = :s AND user_id = :u RETURNING id"),
+                {"s": scan_id, "u": user["id"]},
+            ).scalar()
+            if deleted:
+                log(c, request, "purge", actor=user["id"], target=str(scan_id),
+                    scope="scan")  # fmt: skip
+            else:
+                not_found(c, request, user, scan_id, "delete")
+        if not deleted:
+            raise HTTPException(404, NOT_FOUND)
+        return {"id": str(scan_id), "deleted": True}
 
     @app.get("/api/scans/{scan_id}/evidence/{name:path}")
     def evidence_file(scan_id: UUID, name: str, request: Request, user: User):
         # evidence.path and evidence.created_at are never sent: evidence rows are shared
         # by sha256 across owners, and they would show that someone else scanned the site.
-        with engine(request).connect() as c:
+        with engine(request).begin() as c:
             row = c.execute(
                 text(
                     "SELECT e.path, e.media_type FROM scans s"
@@ -178,9 +215,15 @@ def create_app(
                 ),
                 {"s": scan_id, "u": user["id"], "n": name},
             ).first()
-        root = request.app.state.evidence_root
-        path = (root / row.path).resolve() if row else None
-        if path is None or not path.is_relative_to(root) or not path.is_file():
+            root = request.app.state.evidence_root
+            path = (root / row.path).resolve() if row else None
+            found = path is not None and path.is_relative_to(root) and path.is_file()
+            if found:
+                log(c, request, "evidence-viewed", actor=user["id"],
+                    target=str(scan_id), name=name)  # fmt: skip
+            else:  # not this user's scan, no such file name, or the file is gone
+                not_found(c, request, user, scan_id, "evidence")
+        if not found:
             raise HTTPException(404, "evidence file not found")
         return FileResponse(
             path,

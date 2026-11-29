@@ -1,0 +1,239 @@
+"""Task 2.4: every action leaves an audit row; rows cannot be changed or deleted; purge.
+
+Runs on a throwaway database (``postgres_url``) and FastAPI's test client; no real site.
+"""
+
+import hashlib
+
+import pytest
+from sqlalchemy.exc import DBAPIError
+from test_api import PASSWORD, SHA, client, invite, sign_in, sign_up, sql, submit
+
+from dpdp_lens import audit_log, db
+from dpdp_lens.api import create_app
+from dpdp_lens.api.auth import CSRF_HEADER
+from dpdp_lens.cli import main
+
+ADDRESS = "203.0.113.1"  # the test client's address (test_api.client)
+
+
+@pytest.fixture
+def app(postgres_url, tmp_path, monkeypatch):
+    db.upgrade(postgres_url)
+    monkeypatch.setenv("DPDP_DENY_LIST", str(tmp_path / "deny-list.txt"))
+    app = create_app(postgres_url, evidence_root=str(tmp_path / "evidence"))
+    sql(app, "TRUNCATE users, evidence, sign_in_failures RESTART IDENTITY CASCADE")
+    # The log cannot be emptied, so each test reads only the rows after this one.
+    app.state.audit_from = sql(app, "SELECT coalesce(max(id), 0) FROM audit_log")[0][0]
+    yield app
+    app.state.engine.dispose()
+
+
+def log(app, action=None):
+    rows = sql(
+        app,
+        "SELECT action, actor_user_id, target, detail, host(request_address) AS ip"
+        " FROM audit_log WHERE id > :f ORDER BY id",
+        f=app.state.audit_from,
+    )
+    return [r._asdict() for r in rows if action in (None, r.action)]
+
+
+def user_id(app, email):
+    return sql(app, "SELECT id FROM users WHERE email = :e", e=email)[0][0]
+
+
+def add_evidence(app, scan, sha, name, path, data=b"bytes"):
+    root = app.state.evidence_root
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    if not (root / path).exists():
+        (root / path).write_bytes(data)
+    sql(app, "INSERT INTO evidence (sha256, size_bytes, media_type, path)"
+        " VALUES (:h, 5, 'image/png', :p) ON CONFLICT DO NOTHING", h=sha, p=path)  # fmt: skip
+    sql(app, "INSERT INTO scan_evidence (scan_id, name, sha256) VALUES (:s, :n, :h)",
+        s=scan, n=name, h=sha)  # fmt: skip
+
+
+# --- append-only ---
+
+
+@pytest.mark.parametrize(
+    "statement",
+    ["UPDATE audit_log SET action = 'purge'", "DELETE FROM audit_log",
+     "TRUNCATE audit_log"],
+)  # fmt: skip
+def test_an_audit_row_cannot_be_changed_or_deleted(app, statement):
+    with app.state.engine.begin() as c:
+        audit_log.record(c, "sign-out")
+    with pytest.raises(DBAPIError, match="append-only"):
+        sql(app, statement)
+    assert [r["action"] for r in log(app)] == ["sign-out"]
+
+
+def test_the_vocabulary_is_fixed(app):
+    with pytest.raises(ValueError), app.state.engine.begin() as c:
+        audit_log.record(c, "made-up")
+
+
+# --- accounts ---
+
+
+def test_sign_up_sign_in_and_sign_out_are_logged(app):
+    a = sign_up(app, "a@example.test")
+    me = user_id(app, "a@example.test")
+    r = sign_in(a, "a@example.test")
+    assert r.status_code == 200
+    a.headers[CSRF_HEADER] = r.json()["csrf_token"]
+    assert a.post("/api/sign-out").status_code == 200
+    rows = log(app)
+    assert [r["action"] for r in rows] == ["sign-up", "sign-in", "sign-out"]
+    assert all(r["actor_user_id"] == me and r["ip"] == ADDRESS for r in rows)
+
+
+def test_refused_sign_ups_are_logged_without_the_code_or_email(app):
+    c = client(app)
+    bad = c.post("/api/sign-up", json={"invite_code": "no-such-code",
+                                       "email": "x@example.test", "password": PASSWORD})  # fmt: skip
+    assert bad.status_code == 400
+    sign_up(app, "taken@example.test")
+    taken = client(app).post("/api/sign-up", json={
+        "invite_code": invite(app),
+        "email": "taken@example.test", "password": PASSWORD})  # fmt: skip
+    assert taken.status_code == 400
+    refused = log(app, "sign-up-refused")
+    assert [r["detail"] for r in refused] == [
+        {"reason": "invite"},
+        {"reason": "email-taken"},
+    ]
+    assert all(r["actor_user_id"] is None for r in refused)
+    text_of_log = str(log(app))
+    assert "no-such-code" not in text_of_log and "@example.test" not in text_of_log
+
+
+def test_failed_and_throttled_sign_ins_store_only_an_email_hash(app):
+    sign_up(app, "a@example.test")
+    c = client(app)
+    for _ in range(5):
+        assert sign_in(c, "A@example.test", "wrong password").status_code == 401
+    assert sign_in(c, "a@example.test", "wrong password").status_code == 429
+    email_hash = hashlib.sha256(b"a@example.test").hexdigest()
+    failed, refused = log(app, "sign-in-failed"), log(app, "sign-in-refused")
+    assert len(failed) == 5 and len(refused) == 1
+    assert all(r["detail"] == {"email_hash": email_hash} for r in failed)
+    assert refused[0]["detail"]["email_hash"] == email_hash
+    assert refused[0]["detail"]["wait"] > 0
+    assert all(r["actor_user_id"] is None for r in failed + refused)
+    text_of_log = str(log(app))
+    assert "wrong password" not in text_of_log and "@example.test" not in text_of_log
+
+
+def test_a_bad_csrf_token_is_logged(app):
+    a = sign_up(app, "a@example.test")
+    a.headers[CSRF_HEADER] = "forged"
+    assert submit(a).status_code == 403
+    (row,) = log(app, "csrf-refused")
+    assert row["detail"] == {"method": "POST", "path": "/api/scans"}
+    assert row["ip"] == ADDRESS
+    assert "forged" not in str(row)
+
+
+# --- scans ---
+
+
+def test_scans_submitted_and_refused_are_logged(app, tmp_path):
+    (tmp_path / "deny-list.txt").write_text("blocked.test\n")
+    a = sign_up(app, "a@example.test")
+    me = user_id(app, "a@example.test")
+    scan = submit(a).json()["id"]
+    assert submit(a, "ftp://a.test/").status_code == 400
+    assert submit(a, "https://blocked.test/").status_code == 403
+    sql(app, "UPDATE users SET daily_scan_limit = 1")
+    assert submit(a).status_code == 429
+    (submitted,) = log(app, "scan-submitted")
+    assert submitted["target"] == scan and submitted["actor_user_id"] == me
+    refused = log(app, "scan-refused")
+    assert [r["detail"]["reason"] for r in refused] == [
+        "bad-url",
+        "deny-list",
+        "daily-limit",
+    ]
+    assert all(r["actor_user_id"] == me for r in refused)
+    assert "blocked.test" not in str(log(app))  # no site names in the log
+
+
+def test_report_and_evidence_views_and_other_users_scans_are_logged(app):
+    a, b = sign_up(app, "a@example.test"), sign_up(app, "b@example.test")
+    scan = submit(a).json()["id"]
+    add_evidence(app, scan, SHA, "shot.png", f"evidence/{SHA}.png")
+    sql(app, """UPDATE scans SET status = 'done', report = '{"score": 1}' WHERE id = :s""",
+        s=scan)  # fmt: skip
+    assert a.get(f"/api/scans/{scan}/report").status_code == 200
+    assert a.get(f"/api/scans/{scan}/evidence/shot.png").status_code == 200
+    (report,) = log(app, "report-viewed")
+    (evidence,) = log(app, "evidence-viewed")
+    assert report["target"] == evidence["target"] == scan
+    assert evidence["detail"] == {"name": "shot.png"}
+
+    urls = ["", "/report", "/evidence/shot.png"]
+    assert [b.get(f"/api/scans/{scan}{u}").status_code for u in urls] == [404] * 3
+    assert b.delete(f"/api/scans/{scan}").status_code == 404
+    rows = log(app, "not-found")
+    assert [r["detail"]["route"] for r in rows] == [
+        "status",
+        "report",
+        "evidence",
+        "delete",
+    ]
+    bob = user_id(app, "b@example.test")
+    assert all(r["actor_user_id"] == bob and r["target"] == scan for r in rows)
+
+
+# --- purge ---
+
+
+def test_the_owner_purges_a_scan_and_another_user_cannot(app):
+    a, b = sign_up(app, "a@example.test"), sign_up(app, "b@example.test")
+    scan = submit(a).json()["id"]
+    assert b.delete(f"/api/scans/{scan}").status_code == 404
+    assert sql(app, "SELECT count(*) FROM scans")[0][0] == 1
+    a.headers[CSRF_HEADER] = "forged"
+    assert a.delete(f"/api/scans/{scan}").status_code == 403
+    assert sql(app, "SELECT count(*) FROM scans")[0][0] == 1
+    a.headers[CSRF_HEADER] = a.get("/api/session").json()["csrf_token"]
+    assert a.delete(f"/api/scans/{scan}").json() == {"id": scan, "deleted": True}
+    assert sql(app, "SELECT count(*) FROM scans")[0][0] == 0
+    assert sql(app, "SELECT count(*) FROM jobs")[0][0] == 0
+    (purge,) = log(app, "purge")
+    assert purge["target"] == scan and purge["detail"] == {"scope": "scan"}
+    assert purge["actor_user_id"] == user_id(app, "a@example.test")
+    assert a.delete(f"/api/scans/{scan}").status_code == 404  # gone
+
+
+def test_dpdp_purge_keeps_evidence_another_scan_still_links(
+    app, postgres_url, tmp_path, monkeypatch, capsys
+):
+    a, b = sign_up(app, "a@example.test"), sign_up(app, "b@example.test")
+    mine, theirs = submit(a).json()["id"], submit(b).json()["id"]
+    shared, only_mine, link = "1" * 64, "2" * 64, "3" * 64
+    add_evidence(app, mine, shared, "shared.png", "evidence/shared.png")
+    add_evidence(app, theirs, shared, "shared.png", "evidence/shared.png")
+    add_evidence(app, mine, only_mine, "mine.png", "evidence/mine.png")
+    outside = tmp_path / "outside.txt"  # a symlink out of the root: only the link goes
+    outside.write_text("not evidence")
+    root = app.state.evidence_root
+    (root / "evidence" / "link.png").symlink_to(outside)
+    add_evidence(app, mine, link, "link.png", "evidence/link.png")
+
+    a.delete(f"/api/scans/{mine}")
+    monkeypatch.setenv("DPDP_DATABASE_URL", postgres_url)
+    main(["purge", "--evidence-root", str(root)])
+    assert "purged 2 unlinked evidence rows and 2 files" in capsys.readouterr().out
+
+    assert {r[0] for r in sql(app, "SELECT sha256 FROM evidence")} == {shared}
+    assert (root / "evidence/shared.png").exists()
+    assert b.get(f"/api/scans/{theirs}/evidence/shared.png").status_code == 200
+    assert not (root / "evidence/mine.png").exists()
+    assert not (root / "evidence/link.png").is_symlink()
+    assert outside.read_text() == "not evidence"
+    purges = [r["detail"] for r in log(app, "purge")]
+    assert purges == [{"scope": "scan"}, {"scope": "evidence", "rows": 2, "files": 2}]

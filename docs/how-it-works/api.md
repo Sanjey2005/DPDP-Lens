@@ -15,6 +15,7 @@ Files: `dpdp_lens/api/__init__.py` (app and scan routes), `dpdp_lens/api/auth.py
 | `GET /api/scans/{id}` | status, score, coverage, failure reason, times | signed in, owner |
 | `GET /api/scans/{id}/report` | the stored `report.json` | signed in, owner |
 | `GET /api/scans/{id}/evidence/{name}` | one evidence file of that scan | signed in, owner |
+| `DELETE /api/scans/{id}` | purge my scan (task 2.4; evidence files go with `dpdp purge`) | signed in, owner, token |
 | `GET /api/aggregates` | verdict counts per check over finished study scans | signed in |
 
 Run it: `uv run alembic upgrade head`, then `uv run dpdp serve` (127.0.0.1:8000; database from `DPDP_DATABASE_URL`, evidence from `DPDP_EVIDENCE_ROOT`, default `evidence`), or `docker compose up -d db api` (run `touch data/deny-list.txt` first: compose mounts only that file and will not create it). The owner makes an invite with `uv run dpdp invite create`; it prints the code once.
@@ -32,7 +33,7 @@ Run it: `uv run alembic upgrade head`, then `uv run dpdp serve` (127.0.0.1:8000;
 - **Failed sign-ins** are counted per account and per address (`sign_in_failures`). After 5 failures in 15 minutes, the next attempt must wait 1, 2, 4, 8, then 16 seconds after the last failure. After the 10th failure in 15 minutes, that account or address is refused for 15 minutes. A refused attempt gets 429 with `Retry-After`. No server thread is held while it waits, and the refused attempt is not counted. An advisory lock serialises attempts on one account and one address, so parallel guesses cannot slip past the count. A missing e-mail gets the same answer, the same timing (a dummy scrypt) and the same counting as a wrong password. Failures store the sha256 of the e-mail, not the e-mail, and rows older than a day are deleted. A correct sign-in clears that account's failures.
 - **Deny list** (`data/deny-list.txt`, not in git; `DPDP_DENY_LIST` overrides the path). One domain per line, `#` comments, and a domain also covers its subdomains. Names are compared lower-case, without a trailing dot and in `xn--` form. The API refuses a listed site at submission (403). The collector checks again before every page load. When no list is passed it reads the file itself, so a worker cannot forget it.
 - **URL checks here are basic**: http or https, and a plain host name. A URL with whitespace or control characters is refused. So is a host part with `\` or `%`, because Python and Chromium read those differently (`http://a.test\@b.test/`, `http://exa%6dple.com/`). The host is normalised (lower case, `xn--` form, no trailing dot) and must match `[a-z0-9.-]+`. The canonical URL (no user name, password or fragment) is what is stored and scanned, and the deny list is checked against that host. Full request-forgery validation (private addresses, redirects, DNS) is task 2.6.
-- **For task 2.4 (audit log)**: each handler does its work in one `with engine.begin()` block and raises its refusal right after it, so one audit call goes in each block or before each refusal.
+- **Audit log (task 2.4)**: each handler does its work in one `with engine.begin()` block and raises its refusal right after it; one `log(...)` call in the block, or `log_refusal(...)` before a refusal, writes the audit row. See `audit-log.md`.
 
 ## How to explain it
 
