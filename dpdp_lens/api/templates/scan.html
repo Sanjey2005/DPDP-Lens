@@ -22,7 +22,14 @@
 {%- if waiting %}
 <p class="hint">{{ "Waiting for a scanner." if scan.status == "queued" else "Scanning: this takes up to 5 minutes." }} This page refreshes every 3 seconds.</p>
 {%- elif scan.status == "done" %}
-<p><a class="button" href="/scans/{{ scan.id }}/report">Open the report</a></p>
+<p><a class="button" href="/scans/{{ scan.id }}/report">Open the report</a>
+  <a href="/scans/{{ scan.id }}/compare">Compare with the previous scan of this address</a></p>
+{%- endif %}
+{%- if scan.status in ("done", "failed") %}
+<form method="post" action="/scans/{{ scan.id }}/rescan">
+  <input type="hidden" name="csrf_token" value="{{ me.csrf_token }}">
+  <button type="submit">Scan this address again</button>
+</form>
 {%- endif %}
 <p><a href="/scans">Back to my scans</a></p>
 </main>

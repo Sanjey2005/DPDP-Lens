@@ -370,7 +370,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 
 ### Phase 3 — Web app, model path, Android (Sun 6 – Tue 8 Dec)
 
-- [ ] **3.1 Web app pages** · Claude (opus · high) · needs 2.3, 1.11
+- [x] **3.1 Web app pages** · Claude (opus · high) · needs 2.3, 1.11
   Sign-in, submit a URL, scan progress, report page, my scans. Content from scanned sites is always escaped, and a content security policy is set.
   **Done when:** a full scan can be started and read in the browser, and the script-injection test still passes.
 - [ ] **3.2 Labelling page** · Claude (sonnet · high) · needs 3.1, 1.8
@@ -382,7 +382,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [ ] **3.4 Analytics dashboard, method page, static export** · Claude (opus · high) · needs 2.3
   Readiness distribution, rate per check beside its measured precision and recall, sector comparison with confidence intervals, most common gaps, policy-versus-practice contradictions. A method page: sample, failures, limits. `dpdp export-static` writes a site for GitHub Pages.
   **Done when:** it renders from seeded data, and a test finds no domain (including `www.` and subdomain forms) and no site name from `sites.csv` in the export. The same test runs again on the real export in 4.6, 4.7 and 5.1. No public figure is shown for a group of fewer than 5 sites; a test with a group of 4 shows it suppressed.
-- [ ] **3.5 Retrieval, NLI check and entailment gate** · Claude (opus · high) · needs 1.7
+- [x] **3.5 Retrieval, NLI check and entailment gate** · Claude (opus · high) · needs 1.7
   Passage retrieval with a small embedding model and a small NLI model, both on CPU. The gate accepts a claim only if its quote exists in the text and supports the claim.
   **Done when:** tests reject an invented quote, reject a real quote that does not support the claim, and cover "absent" cases.
 - [x] **3.6 Groq key** · You · due Sun 6 Dec (done: one key in `.env` as `GROQ_API_KEY`)

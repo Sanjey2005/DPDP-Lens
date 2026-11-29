@@ -1,0 +1,39 @@
+/* The labelling pages (task 3.2). Self-contained on purpose: the blind page links only this
+   file, so no tool-result word (no colour or class named after one) is anywhere in its
+   resources. Our own file: the Content-Security-Policy allows no inline style. */
+:root { --ink: #1d232b; --muted: #5b6470; --line: #d8dde3; --bg: #ffffff; --panel: #f5f7f9; --ok: #1f6f43; }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 60rem; padding: 1.5rem 1rem 3rem; overflow-wrap: anywhere;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+h1 { font-size: 1.75rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.3rem; margin: 2rem 0 .75rem; border-bottom: 1px solid var(--line); padding-bottom: .25rem; }
+code { font: .9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+nav.site { display: flex; flex-wrap: wrap; align-items: center;
+  border-bottom: 1px solid var(--line); padding-bottom: .5rem; margin-bottom: 1.5rem; }
+nav.site > * { margin: 0 1rem .25rem 0; }
+nav.site .brand { font-weight: 700; margin-right: auto; color: var(--ink); text-decoration: none; }
+nav.site .who { color: var(--muted); font-size: .9rem; }
+nav.site form { margin: 0; }
+button { font: inherit; padding: .4rem .9rem; border-radius: 4px; border: 1px solid var(--ink);
+  background: var(--ink); color: var(--bg); cursor: pointer; }
+nav.site button { padding: .15rem .6rem; background: var(--bg); color: var(--ink); }
+.hint { color: var(--muted); font-size: .9rem; }
+.notice { background: var(--panel); border-left: 4px solid var(--muted); padding: .5rem .75rem; margin: .5rem 0; }
+.error { background: var(--panel); border-left: 4px solid var(--ink); padding: .5rem .75rem; }
+.lbl-ok { background: var(--panel); border-left: 4px solid var(--ok); padding: .5rem .75rem; }
+.lbl-text { max-height: 24rem; overflow: auto; white-space: pre-wrap; background: var(--panel);
+  border: 1px solid var(--line); padding: .5rem .75rem; font: .85rem/1.45 ui-monospace, Menlo, Consolas, monospace; }
+figure { margin: .5rem 0 1rem; }
+img { max-width: 100%; height: auto; border: 1px solid var(--line); }
+table.lbl-sites { border-collapse: collapse; width: 100%; }
+table.lbl-sites th, table.lbl-sites td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+fieldset.lbl-check, section.lbl-check { border: 1px solid var(--line); border-radius: 4px; padding: .75rem 1rem; margin: .75rem 0; }
+fieldset.lbl-check legend { font-weight: 600; padding: 0 .4rem; }
+.lbl-id { color: var(--muted); margin-right: .25rem; }
+.lbl-opts { display: flex; flex-wrap: wrap; margin: .5rem 0; }
+.lbl-opts > * { margin: 0 1.25rem .25rem 0; }
+.lbl-opts label { font-weight: 400; }
+.lbl-fields label { display: block; margin: .35rem 0; font-size: .9rem; }
+.lbl-fields input[type=text], .lbl-fields select { display: block; width: 100%; padding: .35rem .5rem; font: inherit; border: 1px solid var(--muted); border-radius: 4px; }
+details.lbl-book { margin: .25rem 0 .5rem; color: var(--muted); font-size: .9rem; }
+.disclaimer { margin-top: 3rem; border-top: 1px solid var(--line); padding-top: 1rem; color: var(--muted); font-size: .9rem; }

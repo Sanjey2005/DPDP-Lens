@@ -98,6 +98,20 @@ def policy_command(args) -> int:
     return 0
 
 
+def compare_command(args) -> int:
+    import json
+
+    from dpdp_lens import compare
+
+    try:
+        old, new = (json.loads(Path(p).read_text("utf-8")) for p in (args.old, args.new))
+        print(compare.as_text(compare.compare(old, new)))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"cannot compare: {error!r} (give two report.json files)", file=sys.stderr)
+        return 2
+    return 0
+
+
 def worker_command(args):
     import logging
     import os
@@ -179,6 +193,34 @@ def serve_command(args):
     uvicorn.run(create_app(), host=args.host, port=args.port, proxy_headers=False)
 
 
+def export_static_command(args) -> int:
+    import os
+
+    from sqlalchemy import create_engine
+
+    from dpdp_lens import db
+    from dpdp_lens.dashboard import NO_SITES, export_static
+    from dpdp_lens.site import SITES_CSV
+
+    sites = Path(args.sites or os.environ.get("DPDP_SITES_CSV") or SITES_CSV)
+    if not sites.is_file():
+        print(f"refused: {NO_SITES} (give --sites)", file=sys.stderr)
+        return 1
+    engine = create_engine(db.database_url())
+    try:
+        found = export_static(engine, Path(args.outdir), sites, args.eval)
+    finally:
+        engine.dispose()
+    if found:
+        # Counts only: a public CI log must never show the name (threat model T68).
+        files = len({f for f, _, _ in found})
+        print(f"refused: {len(found)} site name or domain matches in {files} files "
+              f"of {args.outdir}; do not publish it", file=sys.stderr)  # fmt: skip
+        return 1
+    print(f"static site written to {args.outdir}; no listed site name or domain in it")
+    return 0
+
+
 def proxy_options(command):
     """--proxy, or an explicit --no-proxy: a scan never runs without one of them."""
     way = command.add_mutually_exclusive_group(required=True)
@@ -241,6 +283,12 @@ def main(argv=None):
         default=None,
         help="repeat for several; all for the four (default: patterns)",
     )
+    diff = commands.add_parser(
+        "compare",
+        help="compare two report.json files of the same site: fixed, still open, new",
+    )
+    diff.add_argument("old", help="the earlier report.json")
+    diff.add_argument("new", help="the later report.json")
     work = commands.add_parser(
         "worker",
         help="take scan jobs from the database queue and run them, one at a time",
@@ -266,6 +314,21 @@ def main(argv=None):
     )
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
+    export = commands.add_parser(
+        "export-static",
+        help="write the study dashboard and method page as a static site (GitHub Pages)",
+    )
+    export.add_argument("outdir")
+    export.add_argument(
+        "--sites",
+        help="sites list for sectors and the no-names check "
+        "(default: $DPDP_SITES_CSV or data/sites.csv)",
+    )
+    export.add_argument(
+        "--eval",
+        help="precision and recall file from dpdp eval "
+        "(default: $DPDP_EVAL_RESULTS or results/eval/checks.json)",
+    )
     args = parser.parse_args(argv)
     if args.command == "collect":
         collect_command(args)
@@ -274,6 +337,8 @@ def main(argv=None):
     elif args.command == "policy":
         args.mode = args.mode or ["patterns"]
         return policy_command(args)
+    elif args.command == "compare":
+        return compare_command(args)
     elif args.command == "worker":
         worker_command(args)
     elif args.command == "invite":
@@ -282,4 +347,6 @@ def main(argv=None):
         purge_command(args)
     elif args.command == "serve":
         serve_command(args)
+    elif args.command == "export-static":
+        return export_static_command(args)
     return 0

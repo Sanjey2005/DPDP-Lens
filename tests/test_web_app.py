@@ -153,7 +153,8 @@ def test_a_form_post_without_the_csrf_token_is_refused(app):
         r = a.post("/scans", data=data)
         assert r.status_code == 403
     assert sql(app, "SELECT count(*) FROM scans")[0][0] == 0
-    routes = sql(app, "SELECT detail->>'route' FROM audit_log WHERE action = 'csrf-refused'")
+    routes = sql(app, "SELECT detail->>'route' FROM audit_log WHERE action = 'csrf-refused'"
+                 " AND detail->>'route' = '/scans'")  # the log is append-only: other tests' rows stay
     assert [r[0] for r in routes] == ["/scans", "/scans"]
 
     assert a.post("/sign-out", data={}).status_code == 403

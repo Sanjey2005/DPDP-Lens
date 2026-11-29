@@ -17,6 +17,12 @@
       <td>
         <a href="/scans/{{ s.id }}">Progress</a>
         {%- if s.status == "done" %} · <a href="/scans/{{ s.id }}/report">Report</a>{% endif %}
+        {%- if s.status in ("done", "failed") %}
+        <form method="post" action="/scans/{{ s.id }}/rescan" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ me.csrf_token }}">
+          <button type="submit">Scan again</button>
+        </form>
+        {%- endif %}
       </td>
     </tr>
   {%- endfor %}

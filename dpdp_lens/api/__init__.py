@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
 
-from dpdp_lens import __version__, db, denylist
+from dpdp_lens import __version__, dashboard, db, denylist
 from dpdp_lens.api.auth import User, csrf_protect, engine, log, log_refusal, router
 from dpdp_lens.collect import urlcheck
 
@@ -111,6 +111,7 @@ def create_app(
         evidence_root or os.environ.get("DPDP_EVIDENCE_ROOT") or "evidence"
     ).resolve()
     app.include_router(router)
+    dashboard.mount(app)  # public study pages: /dashboard/ (task 3.4)
 
     @app.post("/api/scans", status_code=201)
     def submit_scan(body: ScanRequest, request: Request, user: User):
@@ -284,24 +285,29 @@ def create_app(
 
     @app.get("/api/aggregates")
     def aggregates(request: Request, user: User):
-        """Verdict counts per check over finished study scans; never a private scan."""
-        with engine(request).connect() as c:
-            scans = c.execute(
-                text("SELECT count(DISTINCT scan_id) FROM study_verdicts")
-            ).scalar()
-            rows = c.execute(
-                text(
-                    "SELECT check_id, verdict, count(*) AS n FROM study_verdicts"
-                    " GROUP BY check_id, verdict ORDER BY check_id, verdict"
-                )
-            )
-            checks: dict[str, dict[str, int]] = {}
-            for check_id, verdict, n in rows:
-                checks.setdefault(check_id, {})[verdict] = n
-        return {"study_scans": scans, "checks": checks}
+        """Verdict counts per check over the study sites: the dashboard's own figures
+        (one finished study scan per site, never a private scan). A check decided on
+        fewer than MIN_GROUP sites is withheld and listed in ``suppressed``; a study of
+        fewer than MIN_GROUP sites shows nothing."""
+        data = dashboard.cached_build(request.app)
+        checks = {
+            c["id"]: {"pass": g["n"] - g["k"], "fail": g["k"],
+                      "not applicable": c["na"], "cannot determine": c["cd"]}
+            for c in data["checks"] if (g := c["gap"])
+        }  # fmt: skip
+        return {
+            "study_sites": data["sites"],
+            "min_group": dashboard.MIN_GROUP,
+            "checks": checks,
+            "suppressed": sorted(c["id"] for c in data["checks"] if not c["gap"]),
+        }
 
-    from dpdp_lens.api import pages  # the web pages call the handlers above
+    from dpdp_lens.api import labelling, pages  # the web pages call the handlers above
 
     app.middleware("http")(pages.security_headers)
     pages.add_pages(app, submit_scan, list_scans, scan_status, scan_report)
+    labelling.add_labelling(app, scan_report)
+    from dpdp_lens.api import compare_pages  # re-scan and compare (task 3.3)
+
+    compare_pages.add_compare_pages(app, submit_scan, scan_status, scan_report)
     return app

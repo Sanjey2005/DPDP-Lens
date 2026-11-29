@@ -1,0 +1,18 @@
+domain,name,sector,child_directed,split
+alpha-bazaar.test,Alpha Bazaar,ecommerce,false,study
+bravo-cart.test,Bravo Cart,ecommerce,false,test
+charlie-mart.test,Charlie Mart,ecommerce,false,study
+delta-shop.test,Delta Shop,ecommerce,false,dev
+echo-store.test,Echo Store,ecommerce,false,study
+foxtrot-deals.test,Foxtrot Deals,ecommerce,false,study
+golf-times.test,Golf Times,news,false,study
+hotel-herald.test,Hotel Herald,news,false,test
+juliet-post.test,Juliet Post,news,false,study
+kilo-gazette.test,Kilo Gazette,news,false,dev
+lima-bank.test,Lima Bank,finance,false,study
+mike-tours.test,Mike Tours,travel,false,study
+november-trips.test,November Trips,travel,false,study
+oscar-air.test,Oscar Air,travel,false,study
+papa-rail.test,Papa Rail,travel,false,test
+quebec-bus.test,Quebec Bus,travel,false,dev
+bäckerei-shop.test,Baeckerei Shop,finance,false,study
