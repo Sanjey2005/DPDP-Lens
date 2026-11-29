@@ -26,6 +26,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from psycopg.errors import QueryCanceled
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
@@ -60,8 +61,12 @@ class Cancelled(Exception):
     """The scan was cancelled."""
 
 
-class Stopping(Exception):
-    """The worker was asked to stop (SIGTERM): give the job back."""
+class GiveBack(Exception):
+    """Put the job back in the queue without using an attempt."""
+
+
+class Stopping(GiveBack):
+    """The worker was asked to stop (SIGTERM)."""
 
 
 class Lost(Exception):
@@ -201,7 +206,9 @@ FOR UPDATE
 LOCK_SCAN = text("SELECT status FROM scans WHERE id = :s FOR UPDATE")
 GIVE_BACK = text("""
 WITH j AS (
-    UPDATE jobs SET status = 'queued', attempts = attempts - 1, run_after = now(),
+    -- Not before the site gap: the scan just killed may have loaded a page a moment ago.
+    UPDATE jobs SET status = 'queued', attempts = attempts - 1,
+                    run_after = now() + make_interval(secs => CAST(:gap AS float8)),
                     locked_by = NULL, locked_at = NULL, heartbeat_at = NULL
     WHERE id = :id AND locked_by = :worker AND status = 'running'
     RETURNING scan_id)
@@ -327,6 +334,8 @@ class Worker:
     def run_once(self) -> bool:
         """Sweep, then claim and process one job. False if there was nothing to do."""
         self.sweep()
+        if self.stop.is_set():  # SIGTERM may arrive during the sweep
+            return False
         job = self.claim()
         if job is None:
             return False
@@ -386,10 +395,13 @@ class Worker:
                 c.execute(
                     CANCEL_JOB, {"id": job.id, "worker": self.name, "bytes": job.bytes}
                 )
-        except Stopping:
-            log.info("worker %s: stopping, job %s given back", self.name, job.id)
+        except GiveBack as why:
+            log.info("worker %s: job %s given back: %s", self.name, job.id, why)
             with self.engine.begin() as c:
-                c.execute(GIVE_BACK, {"id": job.id, "worker": self.name})
+                c.execute(
+                    GIVE_BACK,
+                    {"id": job.id, "worker": self.name, "gap": self.site_gap_s},
+                )
         except Lost:
             log.warning("worker %s: job %s was taken back", self.name, job.id)
         except Exception as error:  # noqa: BLE001 - any crash is stored as the reason
@@ -436,7 +448,7 @@ class Worker:
                 if proc.exitcode is not None:
                     break
                 if self.stop.is_set():
-                    raise Stopping
+                    raise Stopping("worker stopping")
                 if time.monotonic() > deadline:
                     raise JobFailed(
                         f"time limit: the attempt passed {job.time_limit} s "
@@ -504,7 +516,16 @@ class Worker:
 
         # Shared with other workers, exclusive with `dpdp purge`, until this transaction
         # commits: purge never deletes a file between our check and our row.
-        c.execute(text("SELECT pg_advisory_xact_lock_shared(:k)"), {"k": EVIDENCE_LOCK})
+        try:
+            c.execute(
+                text("SELECT pg_advisory_xact_lock_shared(:k)"), {"k": EVIDENCE_LOCK}
+            )
+        except DBAPIError as error:
+            if isinstance(
+                error.orig, QueryCanceled
+            ):  # a long purge: not the scan's fault
+                raise GiveBack("evidence store busy with a purge") from error
+            raise
         job.bytes, files = 0, {}  # name -> (sha256, path)
         for path in sorted(out.rglob("*")):
             if not path.is_file() or path.name in NOT_EVIDENCE:

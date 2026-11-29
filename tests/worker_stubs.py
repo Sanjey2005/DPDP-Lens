@@ -43,9 +43,7 @@ def serve(url, root, name):
 
 
 def serve_until_stopped(url, root, name):
-    """A worker process as ``dpdp worker`` runs it: stops on SIGTERM."""
+    """A worker process as ``dpdp worker`` runs it: stops on SIGTERM. Default site gap."""
     from dpdp_lens.worker import Worker
 
-    Worker(
-        url, root, name=name, scan=slow_scan, heartbeat_s=0.2, poll_s=0.1, site_gap_s=0
-    ).serve()
+    Worker(url, root, name=name, scan=slow_scan, heartbeat_s=0.2, poll_s=0.1).serve()

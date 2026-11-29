@@ -131,7 +131,13 @@ def test_eight_workers_take_each_job_once(dburl, tmp_path):
     ids = [d[0] for d in done]
     assert len(ids) == len(targets) and len(set(ids)) == len(ids)  # none taken twice
     rows = sql(dburl, "SELECT status, attempts, locked_by FROM jobs")
-    assert all(r == {"status": "done", "attempts": 1, "locked_by": None} for r in rows)
+    assert all(
+        r == {"status": "done", "attempts": 1, "locked_by": None} for r in rows
+    ), [
+        r
+        for r in sql(dburl, "SELECT id, status, attempts, last_error FROM jobs")
+        if r["status"] != "done" or r["attempts"] != 1
+    ]
     assert len({d[1] for d in done}) > 1  # the work really was shared
     busy = sorted((d[3], d[4]) for d in done if d[2] == "https://busy.test/")
     assert len(busy) == 4
@@ -305,6 +311,28 @@ def test_sigterm_gives_the_job_back_without_costing_an_attempt(dburl, tmp_path):
     )
     assert scan_row(dburl, scan)["status"] == "queued"
     assert not alive(orphan)
+    [wait] = sql(dburl, "SELECT extract(epoch FROM run_after - now()) AS s FROM jobs")
+    assert float(wait["s"]) > 2  # the 3 s site gap, less the moments since
+
+
+def test_a_store_kept_waiting_by_a_purge_gives_the_job_back(dburl, tmp_path):
+    [scan] = add_scans(dburl, ["https://busy-store.test/"])
+
+    class ShortWait(Worker):
+        def _store(self, c, job, out):
+            c.execute(text("SET LOCAL statement_timeout = '300ms'"))  # not 30 s
+            super()._store(c, job, out)
+
+    purge = create_engine(dburl).connect()  # holds the lock as dpdp purge does
+    purge.execute(text("SELECT pg_advisory_lock(:k)"), {"k": db.EVIDENCE_LOCK})
+    try:
+        ShortWait(dburl, tmp_path, scan=worker_stubs.quick_scan, **FAST).run_once()
+    finally:
+        purge.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": db.EVIDENCE_LOCK})
+        purge.close()
+    row = job(dburl, scan)
+    assert row["status"] == "queued" and row["attempts"] == 0  # no attempt used
+    assert not sql(dburl, "SELECT 1 FROM verdicts WHERE scan_id = :s", s=scan)
 
 
 def test_purge_waits_while_a_store_holds_the_evidence_lock(
