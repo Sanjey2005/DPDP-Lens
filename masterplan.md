@@ -22,7 +22,8 @@ Updated Sun 29 Nov 2026, evening. The orchestrator chat keeps this block current
 - **Merged, waiting for your check:** 1.8 codebook (31 choices listed at its end).
 - **Merged, waiting for your look:** 1.3 runtime collector. Smoke evidence for your 4 sites is in `evidence/smoke/s1`–`s4` (git-ignored); s1 was blocked with a 403, recorded, not retried. An independent security review found 9 gaps; all fixed with tests and merged.
 - **Done:** 1.4 trackers (Disconnect list, CC BY-NC-SA 4.0; Public Suffix List), 1.6 pages/forms/transport.
-- **Running:** 1.5 (integrating with main). Next: 1.9, then 1.10, then finish 1.11.
+- **Done:** 1.5 consent flow; `dpdp collect` now gathers all facts in one run (home, pages, reject, accept within 8 loads).
+- **Running:** 1.9. Next: 1.10, then finish 1.11.
 - **Owner answers (Sun 29 Nov):** smoke-test sites for 1.3 and Checkpoint 1: india.gov.in, flipkart.com, thehindu.com, plus stotradhwani.com (the owner's own site). Real policies for 1.7: those four plus practo.com and byjus.com, policy page only, kept out of git, tests using them skip in CI. Sectors: e-commerce, banking/fintech, insurance, health, edtech, travel, news/media, telecom, food delivery, government services.
 - **Waiting on you:** 0.6; the "You" checks of 0.7, 1.2, 1.7, 1.8 (saved for Checkpoint 1); a Groq key by Sun 6 Dec (3.6).
 - **GitHub:** holds the first commit only. You push at checkpoints. CI has not run there yet.
@@ -327,7 +328,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [x] **1.4 Tracker identification** · Claude (sonnet · high) · needs 1.3
   A pinned copy of an open tracker list plus `data/trackers_india.yaml` for Indian services the list misses. Classifies third-party requests by owner and category.
   **Done when:** tests pass on 30 known domains; an unknown third party is reported as "unclassified", never as a tracker.
-- [ ] **1.5 Consent flow** · Claude (opus · high) · needs 1.3
+- [x] **1.5 Consent flow** · Claude (opus · high) · needs 1.3
   Banner detection (known banner products plus a general heuristic) and the three-visit method: no action, reject, accept. Produces the facts for C1–C4, with a screenshot of the banner.
   **Done when:** all fake-site consent cases pass, including "reject ignored" and "no banner".
 - [x] **1.6 Page discovery, forms, transport signals** · Claude (sonnet · high) · needs 1.3
