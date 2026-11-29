@@ -20,7 +20,8 @@ Updated Sun 29 Nov 2026, evening. The orchestrator chat keeps this block current
 - **Done Sun 29 Nov (later):** 0.5 catalogue v0.1 (`docs/obligations.md`). Merged, waiting only for your check at Checkpoint 1: 1.2 fake sites, 1.7 policy patterns (real policies in git-ignored `data/policies/`). 1.11 report page merged; its final check waits for 1.10.
 - **Checkpoint 1 items and decisions made on your behalf:** `docs/checkpoints.md`.
 - **Merged, waiting for your check:** 1.8 codebook (31 choices listed at its end).
-- **Running:** 1.3. Next: 1.4, 1.5, 1.6 after 1.3.
+- **Merged, waiting for your look:** 1.3 runtime collector. Smoke evidence for your 4 sites is in `evidence/smoke/s1`–`s4` (git-ignored); s1 was blocked with a 403, recorded, not retried. A security review of the collector is running.
+- **Running:** 1.4, 1.5, 1.6. Next: 1.9 after them, then 1.10, then finish 1.11.
 - **Owner answers (Sun 29 Nov):** smoke-test sites for 1.3 and Checkpoint 1: india.gov.in, flipkart.com, thehindu.com, plus stotradhwani.com (the owner's own site). Real policies for 1.7: those four plus practo.com and byjus.com, policy page only, kept out of git, tests using them skip in CI. Sectors: e-commerce, banking/fintech, insurance, health, edtech, travel, news/media, telecom, food delivery, government services.
 - **Waiting on you:** 0.6; the "You" checks of 0.7, 1.2, 1.7, 1.8 (saved for Checkpoint 1); a Groq key by Sun 6 Dec (3.6).
 - **GitHub:** holds the first commit only. You push at checkpoints. CI has not run there yet.
