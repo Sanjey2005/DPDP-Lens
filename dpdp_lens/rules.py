@@ -4,6 +4,7 @@ A condition is one of:
     {all: [cond, ...]}   {any: [cond, ...]}   {not: cond}
     {path: <fact path>, op: empty | not_empty}
     {path: <fact path>, op: eq, value: <scalar>}
+    {path: <fact path>, op: le, value: <number>}   (at most; for counts such as days)
 A fact path is dotted and starts with a source, e.g. ``runtime.trackers_before_action.host``.
 Paths map over lists. Paths are checked against the facts models at load time.
 """
@@ -21,7 +22,8 @@ from dpdp_lens.facts import Facts, Source, Strict
 
 DEFAULT_RULESET = Path(__file__).resolve().parent.parent / "rules" / "ruleset.yaml"
 PLACEHOLDER = re.compile(r"\{([a-z_][a-z0-9_.]*)\}")
-OPS = ("empty", "not_empty", "eq")
+OPS = ("empty", "not_empty", "eq", "le")
+SCALAR_OPS = ("eq", "le")
 
 
 class RuleError(ValueError):
@@ -61,7 +63,7 @@ class Condition(Strict):
     any: list["Condition"] | None = None
     not_: "Condition | None" = Field(default=None, alias="not")
     path: str | None = None
-    op: Literal["empty", "not_empty", "eq"] | None = None
+    op: Literal["empty", "not_empty", "eq", "le"] | None = None
     value: str | int | float | bool | None = None
 
     @model_validator(mode="after")
@@ -74,11 +76,15 @@ class Condition(Strict):
         if self.path is not None:
             if self.op is None:
                 raise ValueError(f"path {self.path!r} needs an op ({', '.join(OPS)})")
-            if (self.op == "eq") != ("value" in self.model_fields_set):
-                raise ValueError("value goes with op eq, and only with eq")
-            if check_path(self.path) != (self.op != "eq"):
+            if (self.op in SCALAR_OPS) != ("value" in self.model_fields_set):
+                raise ValueError("value goes with op eq or le, and only with them")
+            if self.op == "le" and (
+                isinstance(self.value, bool) or not isinstance(self.value, int | float)
+            ):
+                raise ValueError("op le needs a number")
+            if check_path(self.path) != (self.op not in SCALAR_OPS):
                 raise ValueError(
-                    f"path {self.path!r}: empty/not_empty need a list, eq needs a single value"
+                    f"path {self.path!r}: empty/not_empty need a list, eq/le need a single value"
                 )
         elif self.op is not None or "value" in self.model_fields_set:
             raise ValueError("op and value go with path")
@@ -107,7 +113,7 @@ class LegalRef(Strict):
 
 
 class Rule(Strict):
-    id: str = Field(pattern=r"^[A-Z][0-9]+$")
+    id: str = Field(pattern=r"^[A-Z][0-9]+[a-z]?$")  # C3b
     version: int = Field(ge=1)
     title: str
     legal: list[LegalRef] = Field(min_length=1)

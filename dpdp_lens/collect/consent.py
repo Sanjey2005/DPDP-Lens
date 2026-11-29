@@ -379,17 +379,19 @@ def build_facts(record, runtime):
                 png := v3["snapshots"][n].get("screenshot")
             ):
                 refs.append(EvidenceRef(file=png))
+            steps = w["steps_to_withdraw"], w["steps_to_accept"]
             facts.withdrawal = Withdrawal(
                 text=w["text"],
                 in_page=w["in_page"],
-                steps_to_withdraw=w["steps_to_withdraw"],
-                steps_to_accept=w["steps_to_accept"],
+                steps_to_withdraw=steps[0],
+                steps_to_accept=steps[1],
+                extra_steps=None if None in steps else steps[0] - steps[1],
                 evidence=refs,
             )
     return facts
 
 
-def scan_site(url, out, *, pages=True, **options) -> Facts:
+def scan_site(url, out, *, pages=True, site=None, **options) -> Facts:
     """One site, every collector: the scan behind ``dpdp collect``.
 
     Page loads (8 in all, redirect hops included), in this order:
@@ -397,12 +399,15 @@ def scan_site(url, out, *, pages=True, **options) -> Facts:
     2. task 1.6's pages (notice, form page, Indian-language notice, HTTP probe, contact,
        login), with ``RESERVE`` loads held back so the consent visits always get theirs;
     3. the reject visit, 4. the accept visit (consent: C3b, C4, C2, C3).
+    ``site`` is the site's metadata block (dpdp_lens.site.site_facts), kept as given.
     Writes runtime.json, actions.json, consent.json and facts.json into ``out``.
     """
     from dpdp_lens.pages.scan import read_pages  # pages imports the collector
 
     out = Path(out)
     with Collector(url, out, **options) as collector:
+        if site is not None:
+            collector.blocks["site"] = site
         flow = Flow(collector, url)
         read = (
             (lambda home: read_pages(collector, home, reserve=RESERVE))

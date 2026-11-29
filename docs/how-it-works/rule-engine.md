@@ -12,9 +12,9 @@ collectors ──► Facts (typed, versioned) ──┐
 rules/ruleset.yaml ──► load_rules() ──────┘
 ```
 
-## Facts (`facts.py`, schema version 1.1)
+## Facts (`facts.py`, schema version 1.3)
 
-One block per evidence source: `runtime`, `consent`, `page`, `transport`, `policy`, `apk` (placeholder). Three conventions hold everywhere:
+One block per evidence source: `runtime`, `consent`, `page`, `transport`, `policy`, `apk` (placeholder), and `site`: our own tags from the site sample, not from scanning (only `child_directed` for K2; real sites read it from `data/sites.csv` through `dpdp_lens/site.py`, fake sites from `tests/fakesites/sites.yaml`). Three conventions hold everywhere:
 
 - **`None` means "could not tell"; an empty list means "looked, found none".** The engine relies on this to tell a fail from a cannot-determine.
 - **Every fact carries evidence**: a file in the evidence folder, plus a request id or a text span (`start`, `end`) when that applies. Each source block also has evidence of its own (the HAR file, the screenshot, the saved page); that is what a fail points to when the thing looked for is absent.
@@ -32,11 +32,12 @@ Conditions are a small fixed language, not code. There is no `eval()`:
 {all: [cond, ...]}   {any: [cond, ...]}   {not: cond}
 {path: runtime.trackers_before_action, op: empty}      # or not_empty: lists only
 {path: consent.banner_found, op: eq, value: true}      # eq: single values only
+{path: policy.grievance_days, op: le, value: 90}       # le: a number is at most the value
 ```
 
 A path is dotted and starts with a source. It maps over lists: `runtime.trackers_before_action.host` is the list of tracker hosts. The fix text can name things from the evidence with the same paths in braces, e.g. `{runtime.trackers_before_action.host}` becomes `ads.test, px.test`.
 
-The loader checks everything before any site is scored, and stops with the rule id in the message: unknown fields, a path the facts do not have, a path into a source the rule does not list, `empty` on a single value or `eq` on a list, a scored rule with zero weight, a duplicate id. A test also checks that every quote appears word for word in `docs/obligations*.md`, so no quote can be made up. The rule set has its own `version`; each rule has one too.
+The loader checks everything before any site is scored, and stops with the rule id in the message: unknown fields, a path the facts do not have, a path into a source the rule does not list, `empty` on a single value or `eq`/`le` on a list, `le` with a value that is not a number, a scored rule with zero weight, a duplicate id. A test also checks that every quote appears word for word in `docs/obligations*.md`, so no quote can be made up. The rule set has its own `version`; each rule has one too.
 
 ## Verdicts (`engine.py`)
 
@@ -64,15 +65,34 @@ Produced by `Report.model_dump_json()`:
 
 Wording for people ("likely gap, check by hand" for a class B fail) belongs to the HTML report (task 1.11), not here.
 
-## The three rules encoded so far
+## The rules (rule set 0.2.0, task 1.9)
 
-| Rule | Evidence style | Pass when | Scored |
+The 21 single-source checks: N1–N9, C1–C6 with C3b, K1, K2, R1, B1, S1. Basis, class and wording follow catalogue v0.1 (`docs/obligations.md`); scoring follows `docs/checkpoints.md` (unscored: C1, C3b, C6, K1, R1, B1, S1). Every scored weight is a placeholder 1 until task 1.10. `tests/test_rules_fakesites.py` runs every collector and these rules on every fake site and compares each verdict with `tests/fakesites/answers.yaml`.
+
+| Rule | Reads | Applies when | Pass when |
 |---|---|---|---|
-| N1 | site structure (`page`) | the home page links to a privacy notice | yes, weight 2 |
-| C1 | runtime | no tracker request and no tracking cookie before any consent action | no (indicator) |
-| C2 | runtime + consent | trackers present → a banner exists and needs a clear action; no trackers → not applicable | yes, weight 2 |
+| N1 | page | always | the home page links to a notice |
+| N2–N6 | policy | always | the notice has the finding (data items, purposes, a means to withdraw, a way to use rights, the Board) |
+| N7 | page | always | a version of the notice in an Indian language was read |
+| N8 | policy, page | always | the notice or another page publishes a data contact |
+| N9 | policy | always | a grievance route and a response period of **at most 90 days** (`policy.grievance_days`) |
+| C1 | runtime | always | no tracker request or tracking cookie before any choice |
+| C2 | runtime, consent | trackers load before a choice, or after "accept" on a banner | a banner that needs a clear action |
+| C3 | consent | a banner with a real choice | see below |
+| C3b | consent | a banner | "reject" on its first layer |
+| C4 | consent | a banner with a real choice | nothing new tracks after "reject" |
+| C5, C6 | page | the site has forms / consent forms | none pre-ticked / every consent form has a notice link |
+| K1, R1, B1 | policy | always | the notice covers children / retention / breach notice |
+| K2 | site, runtime, consent | the site is tagged child-directed | no tracker, before a choice or after "accept" (s.9(3) has no consent exception) |
+| S1 | transport | always | HTTPS enforced and no form over plain HTTP (HSTS reported alongside) |
 
-All three are "our reading" of the law; the reasons are in `docs/obligations-part1.md`.
+A "banner with a real choice" is `banner_found` true and `affirmative_action` true. A notice-only bar ("by continuing you agree") has no consent to withdraw or refuse, so C3 and C4 do not apply to it; it fails C2 and C3b.
+
+### C3: how "comparable ease" is counted (our method)
+
+s.6(4) and Rule 3(c)(i) compare the ease of withdrawing with the ease of giving consent, but give no measure. Ours counts clicks in the accept visit: `steps_to_accept` is the clicks it took to accept; `steps_to_withdraw` is the clicks from the accepted page to a "reject" option, through a control that stays on the page ("Cookie settings"). C3 **passes** when such a control exists and `extra_steps = steps_to_withdraw - steps_to_accept` is **at most 2**: opening the control is one, and one more layer is allowed. It **fails** when no control stays (an email address alone is not comparable to one click) or when withdrawing takes more than 2 extra clicks. It is **cannot determine** when the control is a link to another page that the scanner did not follow.
+
+This is the smallest threshold the answer table allows: the compliant site needs 1 click to accept and 2 to withdraw (1 extra), the reject-second-layer site 1 and 3 (2 extra), and both pass; the no-withdraw site has no control and fails.
 
 ## How to explain it
 

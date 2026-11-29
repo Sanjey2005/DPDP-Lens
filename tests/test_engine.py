@@ -6,7 +6,7 @@ import pytest
 
 from dpdp_lens.engine import Report, Verdict, audit
 from dpdp_lens.facts import Facts
-from dpdp_lens.rules import load_rules
+from dpdp_lens.rules import RuleSet, load_rules
 
 RULES = load_rules()
 
@@ -151,16 +151,19 @@ def test_missing_source_block_is_cannot_determine():
 
 
 def test_score_counts_only_scored_applicable_determined_checks():
-    # N1 pass (w2), C1 fail but unscored, C2 fail (w2) -> 2 / 4
-    r = audit(facts(runtime=TRACKING), RULES)
+    rules = RuleSet(
+        version="t", rules=[r for r in RULES.rules if r.id in ("N1", "C1", "C2")]
+    )
+    # N1 pass (w1), C1 fail but unscored, C2 fail (w1) -> 1 / 2
+    r = audit(facts(runtime=TRACKING), rules)
     assert r.score == 0.5
     assert (r.coverage.determined, r.coverage.total) == (3, 3)
     # switch consent off: C2 drops out of the score and the coverage
-    r = audit(facts(runtime=TRACKING), RULES, disabled=["consent"])
+    r = audit(facts(runtime=TRACKING), rules, disabled=["consent"])
     assert r.score == 1.0
     assert (r.coverage.determined, r.coverage.total) == (2, 3)
     # nothing scorable -> no score, not zero
-    r = audit(facts(page=None), RULES)
+    r = audit(facts(page=None), rules)
     assert r.score is None
 
 

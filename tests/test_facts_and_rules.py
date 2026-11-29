@@ -52,8 +52,10 @@ def test_facts_schema_version_is_pinned():
 
 def test_shipped_ruleset_loads():
     rs = load_rules()
-    assert rs.version == "0.1.0"
-    assert [r.id for r in rs.rules] == ["N1", "C1", "C2"]
+    assert rs.version == "0.2.0"
+    notice = [f"N{i}" for i in range(1, 10)]
+    rest = ["C1", "C2", "C3", "C3b", "C4", "C5", "C6", "K1", "K2", "R1", "B1", "S1"]
+    assert [r.id for r in rs.rules] == notice + rest
 
 
 def test_every_quote_is_verbatim_from_the_legal_reading():
@@ -129,7 +131,7 @@ def test_good_rule_loads(tmp_path):
                     "value": "x",
                 }
             },
-            "eq needs a single value",
+            "eq/le need a single value",
         ),
         (
             {

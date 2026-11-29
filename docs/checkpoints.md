@@ -20,6 +20,9 @@ Kept current by the Phase 1 orchestrator. Your notes on the real-site reports go
 - X1 fails only on a contradiction (e.g. policy says "no sharing" while ad trackers fire), since naming recipients is due only on request (s.11(1)(b)).
 - An unreachable robots.txt (server error) means "do not scan" (RFC 9309).
 - The three consent visits and redirects count toward the 8-page limit.
+- C3 ("withdrawing as easy as giving"): passes when a control to change the choice stays on the page after accepting and reaching "reject" through it takes at most 2 clicks more than accepting did; no control fails; a control that is a link to another page is "cannot determine". This is the smallest rule the answer table allows (1 vs 2 and 1 vs 3 clicks pass). Method in `docs/how-it-works/rule-engine.md`. (task 1.9)
+- N7 and K2 are scored, as they are not on the unscored list above; all scored weights are 1 until task 1.10. (task 1.9)
+- The notice checks read patterns mode 0.2.0: task 1.9 made it handle notices written as a heading over a list (N2, N3), and require a means in the same sentence for N4 and N5 ("You may withdraw your consent" alone fails). The six saved real policies give the same answers as before. (task 1.9)
 
 ### Plan gaps found (tasks cannot be added before a checkpoint)
 From `docs/threat-model.md`: DNS-rebinding test server; sign-in throttling (2.3); CSRF tokens and cookie flags (3.1); evidence size cap per scan; a log of the scanner's own actions (2.4 lists user actions only); a deny list for sites that ask us not to scan; a minimum group size on public figures (3.4). The hostile fake sites were folded into 1.2.
