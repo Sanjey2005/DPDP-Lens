@@ -67,6 +67,19 @@ def audit_command(args) -> int:
     return 0
 
 
+def worker_command(args):
+    import logging
+    import os
+
+    from dpdp_lens.db import database_url
+    from dpdp_lens.worker import Worker
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    root = args.evidence_root or os.environ.get("DPDP_EVIDENCE_ROOT", "evidence/store")
+    options = {"proxy": args.proxy} if args.proxy else {}
+    Worker(database_url(), root, scan_options=options).run()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="dpdp")
     parser.add_argument("--version", action="version", version=__version__)
@@ -98,9 +111,20 @@ def main(argv=None):
         help="exit 1 when a serious gap (rules marked serious), any scored gap, or "
         "nothing (default) is found; serious and any also fail a scan with no score",
     )
+    work = commands.add_parser(
+        "worker",
+        help="take scan jobs from the database queue and run them, one at a time",
+    )
+    work.add_argument(
+        "--evidence-root",
+        help="where evidence files are kept (default: $DPDP_EVIDENCE_ROOT or evidence/store)",
+    )
+    work.add_argument("--proxy", help="send every browser request through this proxy")
     args = parser.parse_args(argv)
     if args.command == "collect":
         collect_command(args)
     elif args.command == "audit":
         return audit_command(args)
+    elif args.command == "worker":
+        worker_command(args)
     return 0

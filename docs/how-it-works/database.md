@@ -6,7 +6,7 @@ Files: `dpdp_lens/db/__init__.py`, `dpdp_lens/db/migrations/` (Alembic; the sche
 
 One PostgreSQL database holds the platform's state: accounts, scans and their verdicts, the job queue and the audit log. Evidence files (screenshots, saved pages, network records) stay on disk, already named by the sha256 of their bytes by the collector (`evidence/<sha256>.<ext>`); the database stores only that hash, the size, the type and the relative path.
 
-`dpdp audit` does not use the database. Task 2.2 (workers) writes scans into it; task 2.3 (API) reads from it.
+`dpdp audit` does not use the database. Task 2.2 (workers, `queue.md`) writes scans into it; task 2.3 (API) reads from it.
 
 ## Why it is built this way
 
@@ -27,7 +27,7 @@ One PostgreSQL database holds the platform's state: accounts, scans and their ve
 | `scan_evidence` | "this scan has this file, under this name" | `name` is the file name the facts use (`EvidenceRef.file`, e.g. `runtime.json`). Optional page, which must be the same scan's (composite key); if the page goes, only `page_id` is cleared. An evidence row cannot be deleted while a scan still links to it. |
 | `verdicts` | one check's result in one scan | Check id, rule version, rule set version, class (A/B), basis, verdict (pass, fail, not applicable, cannot determine), scored, weight, serious, reason, fix. One per check per scan. |
 | `verdict_evidence` | one piece of proof for a verdict | The same fields as `EvidenceRef`: file name, request id, text span. Two composite foreign keys make it impossible for a verdict to cite another scan's file. A file still cited as proof cannot be unlinked on its own; this key is checked at commit, so deleting a whole scan (which removes verdicts and links together) still works. |
-| `jobs` | queue work for one scan | `status` (queued, running, done, failed, cancelled), `attempts`/`max_attempts`, `run_after` (back-off), `locked_by`/`locked_at`/`heartbeat_at` (which worker, and is it alive), `time_limit_seconds` (at most 300, the 5-minute rule), `last_error`, `site_host` (per-site rate limit: a unique index allows only one running job per site), `evidence_bytes` (the size cap; no upper CHECK, so the worker can record the overshoot and fail the scan). The claim logic is task 2.2's. |
+| `jobs` | queue work for one scan | `status` (queued, running, done, failed, cancelled), `attempts`/`max_attempts`, `run_after` (back-off), `locked_by`/`locked_at`/`heartbeat_at` (which worker, and is it alive), `time_limit_seconds` (at most 300, the 5-minute rule), `last_error`, `site_host` (per-site rate limit: a unique index allows only one running job per site), `evidence_bytes` (the size cap; no upper CHECK, so the worker can record the overshoot and fail the scan). The claim logic is task 2.2's (`queue.md`). |
 | `study_verdicts` (view) | a verdict of a finished study scan | The only source for aggregates (task 3.4): verdicts joined to scans where `kind = 'study'` and `status = 'done'`. Private scans never reach it. |
 | `audit_log` | one recorded action | Time, actor, action, target, detail (JSON), request address. `actor_user_id` has no foreign key on purpose: the log outlives the accounts it names. A trigger refuses `UPDATE`, `DELETE` and `TRUNCATE` (append-only; task 2.4 owns its tests). |
 

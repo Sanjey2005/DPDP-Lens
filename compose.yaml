@@ -1,5 +1,13 @@
-# Task 2.1: the database only. Task 2.2 adds the worker and the rest.
-# Start: docker compose up -d db   (values from .env; see .env.example)
+# The database (task 2.1) and the scan workers (task 2.2). Values come from .env.
+# Start: docker compose up -d --scale worker=4
+# Database only: docker compose up -d db
+x-app: &app
+  build: .
+  image: dpdp-lens:local
+  environment:
+    # Inside the network the database is db:5432. Keep the password URL-safe.
+    DPDP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-dpdp}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-dpdp}
+
 services:
   db:
     image: postgres:17-alpine
@@ -16,5 +24,29 @@ services:
       interval: 5s
       retries: 10
 
+  # Runs the migrations once, before any worker starts (not per worker: they would race).
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # One scan at a time per container; scale with --scale worker=N.
+  worker:
+    <<: *app
+    command: ["dpdp", "worker"]
+    init: true  # reaps the browser's child processes
+    shm_size: "1gb"  # Chromium needs more shared memory than Docker's 64 MB default
+    restart: unless-stopped
+    volumes:
+      - evidence:/app/evidence
+      - ./data:/app/data:ro  # sites.csv and deny-list.txt stay on the host, out of the image
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   db-data:
+  evidence:
