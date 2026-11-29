@@ -73,7 +73,7 @@ def worker_command(args):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     root = args.evidence_root or os.environ.get("DPDP_EVIDENCE_ROOT", "evidence")
     options = {"proxy": args.proxy} if args.proxy else {}
-    Worker(database_url(), root, scan_options=options).run()
+    Worker(database_url(), root, scan_options=options).serve()
 
 
 def invite_command(args):

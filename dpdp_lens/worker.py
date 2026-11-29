@@ -27,13 +27,23 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 log = logging.getLogger("dpdp_lens.worker")
 
 EVIDENCE_CAP = 50_000_000  # bytes per scan (owner's answer, docs/checkpoints.md)
 NOT_EVIDENCE = {"report.json", "report.html"}  # the report lives in scans.report
 ERROR_FILE = "worker-error.txt"  # the child's last words, read by the parent
+# No database call may hang the worker: connecting gives up after 10 s, a statement
+# (lock waits included) after 30 s, and a dead connection is noticed by TCP keepalives.
+DB_LIMITS = {
+    "connect_timeout": 10,
+    "options": "-c statement_timeout=30000",
+    "keepalives": 1,
+    "keepalives_idle": 30,
+    "keepalives_interval": 10,
+    "keepalives_count": 3,
+}
 
 
 class JobFailed(Exception):
@@ -46,6 +56,10 @@ class JobFailed(Exception):
 
 class Cancelled(Exception):
     """The scan was cancelled."""
+
+
+class Stopping(Exception):
+    """The worker was asked to stop (SIGTERM): give the job back."""
 
 
 class Lost(Exception):
@@ -93,8 +107,9 @@ def cancel(conn, scan_id) -> bool:
     )
 
 
-# One job, chosen and locked in one statement. Rows another worker is claiming are
-# skipped, not waited for. A site with a running job, or one that finished less than
+# One job, chosen and locked in one statement. The job and its scan are both locked, so
+# a cancel cannot slip in between; rows another worker (or a cancel) holds are skipped,
+# not waited for. A site with a running job, or one that finished less than
 # :gap seconds ago, is skipped too (the collector's gap between page loads, kept across
 # scans). Two workers can still pick two jobs of one site at the same instant; the unique
 # index then refuses the second, and claim() treats that as "nothing to do now".
@@ -112,10 +127,10 @@ WITH j AS (
                      OR r.finished_at > now() - make_interval(secs => CAST(:gap AS float8))))
         ORDER BY q.run_after, q.id
         LIMIT 1
-        FOR UPDATE OF q SKIP LOCKED)
+        FOR UPDATE OF q, s SKIP LOCKED)
     RETURNING id, scan_id, time_limit_seconds, attempts)
 UPDATE scans s SET status = 'running', started_at = coalesce(s.started_at, now())
-FROM j WHERE s.id = j.scan_id
+FROM j WHERE s.id = j.scan_id AND s.status <> 'cancelled'
 RETURNING j.id, j.scan_id, s.target_url, j.time_limit_seconds, j.attempts
 """)
 
@@ -144,11 +159,18 @@ FAIL = text(
         reason=":reason", bytes=":bytes", where="id = :id AND locked_by = :worker"
     )
 )
+# A job is taken back only when its heartbeat is stale AND its attempt is older than its
+# time limit + grace + the stale period. By then the old scan cannot still be loading
+# pages: the collector's watchdog ends it at the time limit, its worker kills it at the
+# limit + grace (a hung database call is cut by statement_timeout within the stale
+# period), and it kills itself when its worker dies. So one site never has two scans.
 REAP = text(
     RELEASE.format(
         reason="'worker ' || locked_by || ' stopped sending heartbeats'",
         bytes="evidence_bytes",
-        where="heartbeat_at < now() - make_interval(secs => CAST(:stale AS float8))",
+        where="heartbeat_at < now() - make_interval(secs => CAST(:stale AS float8)) "
+        "AND locked_at < now() - make_interval(secs => time_limit_seconds "
+        "+ CAST(:grace AS float8) + CAST(:stale AS float8))",
     )
 )
 DROP_CANCELLED = text("""
@@ -160,10 +182,20 @@ UPDATE jobs j SET heartbeat_at = now(), evidence_bytes = :bytes FROM scans s
 WHERE j.id = :id AND j.locked_by = :worker AND j.status = 'running' AND s.id = j.scan_id
 RETURNING s.status
 """)
+# Before storing: lock the job and the scan, so a cancel waits for the store to finish
+# (and then finds the scan done) instead of being overwritten by it.
 LOCK = text("""
 SELECT s.status FROM jobs j JOIN scans s ON s.id = j.scan_id
 WHERE j.id = :id AND j.locked_by = :worker AND j.status = 'running'
-FOR UPDATE OF j
+FOR UPDATE OF j, s
+""")
+GIVE_BACK = text("""
+WITH j AS (
+    UPDATE jobs SET status = 'queued', attempts = attempts - 1, run_after = now(),
+                    locked_by = NULL, locked_at = NULL, heartbeat_at = NULL
+    WHERE id = :id AND locked_by = :worker AND status = 'running'
+    RETURNING scan_id)
+UPDATE scans s SET status = 'queued' FROM j WHERE s.id = j.scan_id AND s.status = 'running'
 """)
 CANCEL_JOB = text("""
 UPDATE jobs SET status = 'cancelled', finished_at = now(), evidence_bytes = :bytes,
@@ -175,15 +207,10 @@ WHERE id = :id AND locked_by = :worker AND status = 'running'
 def audit_job(url, out: Path, options: dict) -> None:
     """The default scan, run in the child process: the same pipeline as ``dpdp audit``."""
     from dpdp_lens.audit import run_audit
-    from dpdp_lens.cli import DENY_FILE
     from dpdp_lens.facts import EvidenceRef
     from dpdp_lens.site import site_facts
 
-    options = dict(options)
-    if "deny" not in options:
-        options["deny"] = (
-            DENY_FILE.read_text("utf-8").split() if DENY_FILE.is_file() else []
-        )
+    options = dict(options)  # no deny list given: the collector reads DPDP_DENY_LIST
     if "site" not in options:
         site = site_facts(urlsplit(url).hostname or "")
         if site is not None:
@@ -256,20 +283,27 @@ class Worker:
         grace_s=30.0,
         site_gap_s=3.0,
     ):
-        self.engine = create_engine(url, pool_pre_ping=True)
+        self.engine = create_engine(url, pool_pre_ping=True, connect_args=DB_LIMITS)
         self.root = Path(evidence_root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.name = name or f"{platform.node()}-{os.getpid()}"
         self.scan, self.scan_options, self.cap = scan, scan_options or {}, cap
         self.heartbeat_s, self.stale_s, self.poll_s = heartbeat_s, stale_s, poll_s
         self.backoff_s, self.grace_s, self.site_gap_s = backoff_s, grace_s, site_gap_s
+        self.stop = threading.Event()  # set by SIGTERM: claim nothing more, give back
 
     # --- the loop ---
 
-    def run(self, stop: threading.Event | None = None, idle_s=2.0):
-        stop = stop or threading.Event()
+    def serve(self):
+        """``dpdp worker``: run until SIGTERM or SIGINT, then give the running job back."""
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: self.stop.set())
+        self.run()
+        log.info("worker %s stopped", self.name)
+
+    def run(self, idle_s=2.0):
         log.info("worker %s started", self.name)
-        while not stop.is_set():
+        while not self.stop.is_set():
             # A database outage must not end the worker. If it held a job, that job's
             # heartbeat lapses and a sweep puts it back.
             try:
@@ -278,7 +312,7 @@ class Worker:
                 log.exception("worker %s: loop error", self.name)
                 busy = False
             if not busy:
-                stop.wait(idle_s)
+                self.stop.wait(idle_s)
 
     def run_once(self) -> bool:
         """Sweep, then claim and process one job. False if there was nothing to do."""
@@ -293,7 +327,13 @@ class Worker:
         """Put back jobs of dead workers; drop queued jobs of cancelled scans."""
         with self.engine.begin() as c:
             c.execute(
-                REAP, {"stale": self.stale_s, "backoff": self.backoff_s, "retry": True}
+                REAP,
+                {
+                    "stale": self.stale_s,
+                    "grace": self.grace_s,
+                    "backoff": self.backoff_s,
+                    "retry": True,
+                },
             )
             c.execute(DROP_CANCELLED)
 
@@ -331,6 +371,10 @@ class Worker:
                 c.execute(
                     CANCEL_JOB, {"id": job.id, "worker": self.name, "bytes": job.bytes}
                 )
+        except Stopping:
+            log.info("worker %s: stopping, job %s given back", self.name, job.id)
+            with self.engine.begin() as c:
+                c.execute(GIVE_BACK, {"id": job.id, "worker": self.name})
         except Lost:
             log.warning("worker %s: job %s was taken back", self.name, job.id)
         except Exception as error:  # noqa: BLE001 - any crash is stored as the reason
@@ -376,6 +420,8 @@ class Worker:
                     raise JobFailed(self._cap_reason(job.bytes), retry=False)
                 if proc.exitcode is not None:
                     break
+                if self.stop.is_set():
+                    raise Stopping
                 if time.monotonic() > deadline:
                     raise JobFailed(
                         f"time limit: the attempt passed {job.time_limit} s "
@@ -393,10 +439,16 @@ class Worker:
             raise JobFailed(f"scan process exited with {proc.exitcode}: {why}", True)
 
     def _heartbeat(self, job):
-        with self.engine.begin() as c:
-            state = c.execute(
-                HEARTBEAT, {"id": job.id, "worker": self.name, "bytes": job.bytes}
-            ).scalar()
+        try:
+            with self.engine.begin() as c:
+                state = c.execute(
+                    HEARTBEAT, {"id": job.id, "worker": self.name, "bytes": job.bytes}
+                ).scalar()
+        except DBAPIError:
+            # Database away for a moment: keep supervising (time limit, cap). The
+            # reaper's margin outlasts this attempt, so nobody rescans meanwhile.
+            log.warning("worker %s: heartbeat failed", self.name, exc_info=True)
+            return
         if state is None:
             raise Lost
         if state == "cancelled":
@@ -435,17 +487,23 @@ class Worker:
                     if shot.get(key):
                         page_of[shot[key]] = page
 
-        job.bytes, stored = 0, set()
+        job.bytes, files = 0, {}  # name -> (sha256, path)
         for path in sorted(out.rglob("*")):
             if not path.is_file() or path.name in NOT_EVIDENCE:
                 continue
-            data = path.read_bytes()
-            job.bytes += len(data)
+            job.bytes += path.stat().st_size
             if job.bytes > self.cap:
                 raise JobFailed(self._cap_reason(job.bytes), retry=False)
-            name = path.relative_to(out).as_posix()
-            sha = hashlib.sha256(data).hexdigest()
-            self._keep(c, sha, path.suffix, data)
+            sha = hashlib.sha256(path.read_bytes()).hexdigest()
+            files[path.relative_to(out).as_posix()] = (sha, path)
+        # Evidence rows are shared between scans: insert them in sha256 order, so two
+        # workers storing overlapping files lock them in the same order (no deadlock).
+        paths = {}
+        for sha, path in sorted(files.values()):
+            paths.setdefault(sha, path)
+        for sha, path in paths.items():
+            self._keep(c, sha, path)
+        for name, (sha, _) in files.items():
             c.execute(
                 text(
                     "INSERT INTO scan_evidence (scan_id, name, sha256, page_id) "
@@ -453,7 +511,7 @@ class Worker:
                 ),
                 {"s": job.scan_id, "n": name, "h": sha, "p": page_of.get(name)},
             )
-            stored.add(name)
+        stored = set(files)
 
         cited = {e.file for check in report.checks for e in check.evidence}
         if cited - stored:  # proof or silence: never a verdict pointing at nothing
@@ -485,18 +543,21 @@ class Worker:
                      "r": e.request_id, "a": e.start, "b": e.end},
                 )  # fmt: skip
 
-        c.execute(
+        done = c.execute(
             text(
                 "UPDATE scans SET status = 'done', ruleset_version = :rs, "
                 "pipeline_version = :pv, score = :score, coverage_determined = :cd, "
                 "coverage_total = :ct, report = CAST(:report AS jsonb), "
-                "failure_reason = NULL, finished_at = now() WHERE id = :s"
+                "failure_reason = NULL, finished_at = now() "
+                "WHERE id = :s AND status = 'running'"
             ),
             {"s": job.scan_id, "rs": report.ruleset_version,
              "pv": report.pipeline_version, "score": report.score,
              "cd": report.coverage.determined, "ct": report.coverage.total,
              "report": report.model_dump_json()},
-        )  # fmt: skip
+        ).rowcount  # fmt: skip
+        if not done:  # never reached while LOCK holds the scan row; kept as a guard
+            raise Cancelled
         c.execute(
             text(
                 "UPDATE jobs SET status = 'done', finished_at = now(), "
@@ -506,9 +567,10 @@ class Worker:
             {"id": job.id, "b": job.bytes},
         )
 
-    def _keep(self, c, sha, suffix, data):
+    def _keep(self, c, sha, path):
         """Store a file once, named by its sha256, under the evidence root."""
-        rel = f"{sha}{suffix}"
+        data = path.read_bytes()
+        rel = f"{sha}{path.suffix}"
         row = c.execute(
             text(
                 "INSERT INTO evidence (sha256, size_bytes, media_type, path) "
@@ -518,10 +580,29 @@ class Worker:
             {"h": sha, "n": len(data),
              "m": mimetypes.guess_type(rel)[0] or "application/octet-stream", "p": rel},
         ).scalar_one()  # fmt: skip
-        dest = self.root / row
-        if not dest.exists():
-            # ponytail: a file written here for a transaction that then rolls back stays
-            # on disk unreferenced; harmless (same bytes, same name), a sweep can remove it.
-            tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
-            tmp.write_bytes(data)
-            os.replace(tmp, dest)
+        # ponytail: a file written here for a transaction that then rolls back stays on
+        # disk unreferenced; harmless (same bytes, same name), a sweep can remove it.
+        keep_file(self.root / row, sha, data)
+
+
+def keep_file(dest: Path, sha: str, data: bytes):
+    """Write ``data`` to ``dest`` unless a file with the right bytes is already there.
+
+    Replicas share the evidence volume, so two workers may write one file at once. Each
+    writes its own unique temporary file and renames it into place, which is atomic: a
+    reader sees the old file or the whole new one. A file whose bytes do not match its
+    name (a torn write, a damaged disk) is replaced.
+    """
+    try:
+        if hashlib.sha256(dest.read_bytes()).hexdigest() == sha:
+            return
+    except FileNotFoundError:
+        pass
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, dest)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise

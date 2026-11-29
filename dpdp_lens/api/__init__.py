@@ -123,10 +123,10 @@ def create_app(
                     ),
                     {"u": user["id"], "url": url},
                 ).scalar()
-                c.execute(
-                    text("INSERT INTO jobs (scan_id, site_host) VALUES (:s, :h)"),
-                    {"s": scan_id, "h": host},
-                )
+                # The worker's queue function: one site_host rule for API and workers.
+                from dpdp_lens.worker import enqueue
+
+                enqueue(c, scan_id, url)
         if scan_id is None:
             raise HTTPException(
                 429, f"daily scan limit of {limit} reached; try tomorrow"

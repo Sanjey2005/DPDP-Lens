@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 
 from dpdp_lens import db
 from dpdp_lens.collect import Limits
-from dpdp_lens.worker import Worker, cancel, enqueue
+from dpdp_lens.worker import Worker, cancel, enqueue, keep_file
 
 FAST = {"heartbeat_s": 0.2, "poll_s": 0.1, "site_gap_s": 0, "backoff_s": 0}
 
@@ -141,7 +141,8 @@ def test_eight_workers_take_each_job_once(dburl, tmp_path):
 
 
 def test_killed_worker_job_is_picked_up_again(dburl, tmp_path):
-    [scan] = add_scans(dburl, ["https://killed.test/"])
+    # A 1 s limit, so the reaper's margin (limit + grace + stale) is short in the test.
+    [scan] = add_scans(dburl, ["https://killed.test/"], time_limit_seconds=1)
     a = multiprocessing.get_context("spawn").Process(
         target=worker_stubs.serve, args=(dburl, str(tmp_path), "worker-a")
     )
@@ -154,7 +155,7 @@ def test_killed_worker_job_is_picked_up_again(dburl, tmp_path):
     wait_for(lambda: not alive(orphan), timeout=10)  # its scan stopped with it
 
     b = Worker(dburl, tmp_path, name="worker-b", scan=worker_stubs.quick_scan,
-               stale_s=1, **FAST)  # fmt: skip
+               stale_s=1, grace_s=0.5, **FAST)  # fmt: skip
     wait_for(lambda: b.run_once() and job(dburl, scan)["status"] == "done")
     row = job(dburl, scan)
     assert row["attempts"] == 2 and row["locked_by"] is None
@@ -222,6 +223,114 @@ def test_cancel_before_and_while_running(dburl, tmp_path):
     with engine.begin() as c:
         assert not cancel(c, second)  # already ended
     engine.dispose()
+
+
+def test_a_cancel_is_never_overwritten_by_the_finished_scan(dburl, tmp_path):
+    # The cancel commits after the scan process ended, before its results are stored.
+    [early] = add_scans(dburl, ["https://early.test/"])
+
+    class CancelAfterScan(Worker):
+        def _execute(self, job, out):
+            super()._execute(job, out)
+            with create_engine(dburl).begin() as c:
+                assert cancel(c, job.scan_id)
+
+    CancelAfterScan(dburl, tmp_path, scan=worker_stubs.quick_scan, **FAST).run_once()
+    assert scan_row(dburl, early)["status"] == "cancelled"
+    assert job(dburl, early)["status"] == "cancelled"
+    for table in ("verdicts", "pages", "scan_evidence"):
+        assert not sql(dburl, f"SELECT 1 FROM {table} WHERE scan_id = :s", s=early)
+
+    # A cancel sent while the results are being stored waits for the store's lock on
+    # the scan row, then finds the scan done: it never turns a done scan's row around.
+    [late] = add_scans(dburl, ["https://late.test/"])
+    answers = []
+
+    def cancel_now(scan):
+        with create_engine(dburl).begin() as c:
+            answers.append(cancel(c, scan))
+
+    class CancelDuringStore(Worker):
+        def _store(self, c, job, out):
+            self.t = threading.Thread(target=cancel_now, args=(job.scan_id,))
+            self.t.start()
+            wait_for(lambda: sql(dburl, "SELECT 1 FROM pg_stat_activity "
+                                 "WHERE wait_event_type = 'Lock'"))  # fmt: skip
+            super()._store(c, job, out)
+
+    w = CancelDuringStore(dburl, tmp_path, scan=worker_stubs.quick_scan, **FAST)
+    w.run_once()
+    w.t.join(timeout=10)
+    assert answers == [False]
+    assert scan_row(dburl, late)["status"] == "done"
+    assert sql(dburl, "SELECT 1 FROM verdicts WHERE scan_id = :s", s=late)
+
+
+def test_a_stale_job_is_not_taken_back_while_its_scan_could_still_run(dburl, tmp_path):
+    [scan] = add_scans(dburl, ["https://slowpoke.test/"])  # 300 s limit
+    stale = "UPDATE jobs SET status = 'running', attempts = 1, locked_by = 'ghost', "
+    sql(dburl, stale + "locked_at = now() - interval '200 s', heartbeat_at = locked_at")
+    w = Worker(dburl, tmp_path, scan=worker_stubs.quick_scan, stale_s=60, grace_s=30)
+    assert not w.run_once()  # heartbeat stale, but the old scan may still be running
+    assert job(dburl, scan)["locked_by"] == "ghost"
+    sql(dburl, stale + "locked_at = now() - interval '391 s', heartbeat_at = locked_at")
+    w.sweep()  # past limit + grace + stale (390 s): the old scan is surely over
+    assert job(dburl, scan)["status"] == "queued"
+
+
+def test_www_and_the_bare_domain_are_one_site(dburl, tmp_path):
+    add_scans(dburl, ["https://www.shop.in/", "https://Shop.in/"])
+    assert {r["site_host"] for r in sql(dburl, "SELECT site_host FROM jobs")} == {
+        "shop.in"
+    }
+    one, two = (Worker(dburl, tmp_path, name=n, **FAST) for n in ("w1", "w2"))
+    assert one.claim() is not None
+    assert two.claim() is None  # the site already has a running job
+
+
+def test_sigterm_gives_the_job_back_without_costing_an_attempt(dburl, tmp_path):
+    [scan] = add_scans(dburl, ["https://stopped.test/"])
+    a = multiprocessing.get_context("spawn").Process(
+        target=worker_stubs.serve_until_stopped, args=(dburl, str(tmp_path), "worker-a")
+    )
+    a.start()
+    wait_for(lambda: list(tmp_path.glob("scan-*/pid")))
+    orphan = int(next(tmp_path.glob("scan-*/pid")).read_text())
+    os.kill(a.pid, signal.SIGTERM)  # what docker compose stop sends
+    a.join(timeout=10)
+    assert a.exitcode == 0
+    row = job(dburl, scan)
+    assert (
+        row["status"] == "queued" and row["attempts"] == 0 and row["locked_by"] is None
+    )
+    assert scan_row(dburl, scan)["status"] == "queued"
+    assert not alive(orphan)
+
+
+def test_keep_file_with_two_writers_and_a_damaged_file(tmp_path):
+    data = os.urandom(3_000_000)
+    sha = hashlib.sha256(data).hexdigest()
+    dest = tmp_path / f"{sha}.bin"
+    start, errors = threading.Barrier(2), []
+
+    def write():
+        start.wait()
+        try:
+            keep_file(dest, sha, data)
+        except Exception as error:  # noqa: BLE001 - collected for the assert
+            errors.append(error)
+
+    writers = [threading.Thread(target=write) for _ in range(2)]
+    for t in writers:
+        t.start()
+    for t in writers:
+        t.join()
+    assert errors == []
+    assert hashlib.sha256(dest.read_bytes()).hexdigest() == sha
+    dest.write_bytes(data[:100])  # a torn file under the right name
+    keep_file(dest, sha, data)
+    assert dest.read_bytes() == data
+    assert [p.name for p in tmp_path.iterdir()] == [dest.name]  # no temp files left
 
 
 # --- the real pipeline, real browser, fake sites ---
