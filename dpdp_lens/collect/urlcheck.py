@@ -15,6 +15,7 @@ import re
 import secrets
 import socket
 import struct
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 from dpdp_lens import denylist
@@ -28,7 +29,8 @@ NOT_PUBLIC = tuple(
         "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4",
         "240.0.0.0/4",
         # ::/96 holds ::, ::1 and the old IPv4-compatible form (::127.0.0.1).
-        "::/96", "64:ff9b::/96", "2002::/16", "fc00::/7", "fe80::/10",
+        "::/96", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "2001::/32",
+        "fc00::/7", "fe80::/10",
         "2001:db8::/32", "ff00::/8",
     )
 )  # fmt: skip
@@ -41,13 +43,15 @@ PROXY_REASONS = {
     "internal_name": "internal-name",
     "private_address": "private-address",
 }
+DNS_TIMEOUT_S = 4.0  # a slower answer counts as no address
+LOOKUPS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="dns")
 REFUSAL_IN_LOG = re.compile(r"^\s*- x-dpdp-refused: (\S+)\s*$", re.MULTILINE)
 
 # Refused outright: Chromium and Python read these differently (http://a.test\@b.test/
 # is b.test to Python, a.test to Chromium; %6d is decoded by Chromium only).
 ODD_URL = re.compile(r"[\s\x00-\x1f\x7f]")
 ODD_NETLOC = re.compile(r"[\\%]")
-HOST = re.compile(r"[a-z0-9.-]+")
+HOST = re.compile(r"[a-z0-9._-]+")  # Chromium accepts "_" too (my_shop.example.in)
 # The parts of a numeric host, as the WHATWG URL standard (and so Chromium) reads them.
 NUMBER = re.compile(r"0x[0-9a-f]*|0[0-7]*|[1-9][0-9]*")
 
@@ -170,17 +174,23 @@ def check(url: str, schemes=("http", "https")) -> tuple[str, str]:
     return url, host
 
 
-def check_dns(host: str, resolver=None, need_address=True) -> None:
+def check_dns(
+    host: str, resolver=None, need_address=True, timeout=DNS_TIMEOUT_S
+) -> None:
     """Resolve ``host`` and raise Blocked if any address is not public.
 
     ``need_address=False`` (the collector behind the proxy): a name that does not
-    resolve here is left to the proxy, which resolves it itself.
+    resolve here is left to the proxy, which resolves it itself. A lookup that takes
+    longer than ``timeout`` seconds counts as no address.
     """
     if literal(host) is not None:
         return
     try:
-        addresses = (resolver or resolve)(host)
-    except OSError:
+        # The system resolver cannot be interrupted, so it runs in a pool thread that
+        # is left to finish on its own. ponytail: 4 threads; if all hang, later
+        # lookups time out too, which is the safe answer.
+        addresses = LOOKUPS.submit(resolver or resolve, host).result(timeout)
+    except (OSError, TimeoutError):
         addresses = []
     if not addresses:
         if need_address:

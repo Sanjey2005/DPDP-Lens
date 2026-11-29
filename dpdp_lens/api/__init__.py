@@ -50,6 +50,24 @@ def not_found(c, request: Request, user: dict, scan_id: UUID, route: str) -> Non
     log(c, request, "not-found", actor=user["id"], target=str(scan_id), route=route)
 
 
+def scans_today(c, user: dict, lock=False) -> tuple[int, int]:
+    """(daily limit, scans submitted today). ``lock``: hold the user row until commit."""
+    limit = c.execute(
+        text(
+            "SELECT daily_scan_limit FROM users WHERE id = :u"
+            + (" FOR UPDATE" if lock else "")
+        ),
+        {"u": user["id"]},
+    ).scalar()
+    used = c.execute(
+        text(
+            f"SELECT count(*) FROM scans WHERE user_id = :u AND created_at >= {TODAY}"
+        ),
+        {"u": user["id"]},
+    ).scalar()
+    return limit, used
+
+
 def owned_scan(
     request: Request, scan_id: UUID, user: dict, columns: str, route: str
 ) -> dict:
@@ -85,34 +103,41 @@ def create_app(
 
     @app.post("/api/scans", status_code=201)
     def submit_scan(body: ScanRequest, request: Request, user: User):
-        """Queue a private scan, if the URL is a public website (request forgery, 2.6)."""
-        try:
-            url, host = urlcheck.check(body.url.strip())
-            denied = denylist.denied(host, denylist.load())
-            if not denied:  # a listed site is refused without a DNS question
-                urlcheck.check_dns(host)
-        except urlcheck.Blocked as blocked:
+        """Queue a private scan, if the URL is a public website (request forgery, 2.6).
+
+        Cheap checks first; the DNS question (at most a few seconds) only for a URL
+        that would otherwise be queued: not on the deny list, under the daily limit.
+        """
+
+        def refused(blocked: urlcheck.Blocked) -> HTTPException:
             # The kind of address (loopback, private, ...), never the site's name.
             seen = {"address_type": blocked.address} if blocked.address else {}
             log_refusal(request, "scan-refused", actor=user["id"],
                         reason=blocked.reason, **seen)  # fmt: skip
-            raise HTTPException(400, REFUSED_URL[blocked.reason]) from None
-        if denied:
+            return HTTPException(400, REFUSED_URL[blocked.reason])
+
+        try:
+            url, host = urlcheck.check(body.url.strip())
+        except urlcheck.Blocked as blocked:
+            raise refused(blocked) from None
+        if denylist.denied(host, denylist.load()):
             log_refusal(request, "scan-refused", actor=user["id"], reason="deny-list")
             raise HTTPException(403, "this site asked not to be scanned")
+        with engine(request).begin() as c:  # no lock here: counted again below
+            limit, used = scans_today(c, user)
+        if used >= limit:
+            log_refusal(request, "scan-refused", actor=user["id"], reason="daily-limit")
+            raise HTTPException(
+                429, f"daily scan limit of {limit} reached; try tomorrow"
+            )
+        try:
+            urlcheck.check_dns(host)
+        except urlcheck.Blocked as blocked:
+            raise refused(blocked) from None
         scan_id = None
         with engine(request).begin() as c:
             # The row lock makes two parallel submissions count one after the other.
-            limit = c.execute(
-                text("SELECT daily_scan_limit FROM users WHERE id = :u FOR UPDATE"),
-                {"u": user["id"]},
-            ).scalar()
-            used = c.execute(
-                text(
-                    f"SELECT count(*) FROM scans WHERE user_id = :u AND created_at >= {TODAY}"
-                ),
-                {"u": user["id"]},
-            ).scalar()
+            limit, used = scans_today(c, user, lock=True)
             if used < limit:
                 scan_id = c.execute(
                     text(

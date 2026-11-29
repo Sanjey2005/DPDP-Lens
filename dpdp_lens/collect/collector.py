@@ -95,14 +95,29 @@ BLOCKED_FILE = "blocked.jsonl"
 MAX_BLOCKED = 100  # distinct records per scan; a page cannot flood the audit log
 
 
-def open_browser(playwright, proxy):
+NO_PROXY = (
+    "a proxy is required: start the egress proxy (docker compose up -d proxy) and pass "
+    "--proxy http://127.0.0.1:3128, or pass --no-proxy to scan without one"
+)
+NO_PROXY_WARNING = (
+    "warning: --no-proxy: the browser connects directly, so private and internal "
+    "addresses are not fully blocked (redirects of images and frames, and DNS answers "
+    "that change, go past the collector's checks). Use it only for trusted sites."
+)
+
+
+def open_browser(playwright, proxy, no_proxy=False):
     """The one place a browser is started; nothing else in the code starts one.
 
     With ``DPDP_BROWSER_WS`` set (compose sets it for the workers) the browser is a fresh
     Chromium in the sandboxed browser container, started for this connection and driven
     over it; its only way out is the egress proxy (docs/how-it-works/sandbox.md).
-    Otherwise it starts here, as for ``dpdp audit`` on this machine.
+    Otherwise it starts here, as for ``dpdp audit`` on this machine. Without a proxy it
+    refuses to start unless ``no_proxy`` says so: a local Chromium follows sub-resource
+    and frame redirects, and resolves names again, past the collector's checks (2.6).
     """
+    if not proxy and not no_proxy:
+        raise RuntimeError(NO_PROXY)
     endpoint = os.environ.get("DPDP_BROWSER_WS")
     if not endpoint:
         return playwright.chromium.launch(proxy=proxy, args=BROWSER_ARGS)
@@ -254,13 +269,17 @@ class Collector:
         *,
         limits=Limits(),
         proxy=None,
+        no_proxy=False,
         ignore_https_errors=False,
         deny=None,
         clock=time.monotonic,
         sleep=time.sleep,
     ):
+        if not proxy and not no_proxy:  # before anything starts (see open_browser)
+            raise RuntimeError(NO_PROXY)
         self.target, self.out, self.limits = target, Path(out), limits
         self.proxy = {"server": proxy} if proxy else None
+        self.no_proxy = no_proxy
         self.ignore_https_errors = ignore_https_errors
         # None: read data/deny-list.txt, so a caller cannot skip the check by forgetting it.
         self.deny = (
@@ -296,7 +315,7 @@ class Collector:
         self.watchdog = threading.Timer(self.limits.site_s, self._kill)
         self.watchdog.daemon = True
         self.watchdog.start()
-        self.browser = open_browser(self._pw, self.proxy)
+        self.browser = open_browser(self._pw, self.proxy, self.no_proxy)
         probe = self.browser.new_page()  # about:blank, makes no request
         self.user_agent = f"{probe.evaluate('navigator.userAgent')} {UA_SUFFIX}"
         probe.close()
@@ -362,7 +381,13 @@ class Collector:
         if origin not in self.robots:
             if len(self.robots) >= self.limits.max_pages:
                 raise Refused("robots.txt fetch limit reached")
-            self.robots[origin] = self._fetch_robots(origin)
+            try:
+                self.robots[origin] = self._fetch_robots(origin)
+            except (Refused, Stop):
+                # Refused as request forgery: kept as "everything disallowed", so the
+                # same robots.txt is never fetched again in a loop.
+                self.robots[origin] = {"status": None, "rules": None}
+                raise
         rules = self.robots[origin]["rules"]
         path = parts.path + (f"?{parts.query}" if parts.query else "")
         return rules is not None and rules.allows(TOKEN, path or "/")

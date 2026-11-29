@@ -6,6 +6,7 @@ import ipaddress
 import re
 import socket
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,8 @@ def test_sec_ssrf_03_internal_names_refused(host):
         ("[64:ff9b::7f00:1]", "private"),  # NAT64 of 127.0.0.1
         ("[2002:7f00:1::]", "private"),  # 6to4 of 127.0.0.1
         ("[fc00::1]", "private"),  # unique-local
+        ("[64:ff9b:1::7f00:1]", "private"),  # local-use NAT64
+        ("[2001::7f00:1]", "private"),  # Teredo
         ("[ff02::1]", "multicast"),
     ],
 )
@@ -132,6 +135,15 @@ def test_sec_ssrf_09_other_schemes_and_ports_refused(url, reason):
     assert refused(url) == (reason, None)
 
 
+def test_underscores_in_names_are_accepted_as_chromium_does():
+    assert check("https://my_shop.example.in/x") == (
+        "https://my_shop.example.in/x",
+        "my_shop.example.in",
+    )
+    assert refused("http://my_db/") == ("internal-name", None)  # still one label
+    assert canonical_url("http://[::1_]/") is None
+
+
 def test_ports_80_and_443_and_websockets():
     assert check("https://a.test:443/x")[0] == "https://a.test/x"
     assert check("http://a.test:443/")[0] == "http://a.test:443/"  # as Squid allows
@@ -159,6 +171,15 @@ def test_sec_ssrf_06_a_name_resolving_to_a_private_address_is_refused():
     with pytest.raises(Blocked, match="no-address"):
         check_dns("a.test", resolver([]))
     check_dns("a.test", resolver([]), need_address=False)  # left to the proxy
+
+    def slow(host):
+        time.sleep(1)
+        return ["100.0.0.1"]
+
+    started = time.monotonic()
+    with pytest.raises(Blocked, match="no-address"):  # a lookup that hangs
+        check_dns("a.test", slow, timeout=0.1)
+    assert time.monotonic() - started < 0.9
     check_dns("10.0.0.1", resolver(["ignored"]))  # an address is checked by check()
     with pytest.raises(Blocked, match="private-address"):
         check_dns("private.example.test")  # conftest's table, through urlcheck.resolve

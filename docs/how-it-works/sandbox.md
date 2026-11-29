@@ -57,7 +57,7 @@ It runs the app image (`dpdp-lens:local`), because that image already has the Py
 
 `open_browser(playwright, proxy)` is still the one place a browser starts.
 
-- `DPDP_BROWSER_WS` unset (your laptop, `dpdp audit`, the test suite): Chromium is launched locally, as before.
+- `DPDP_BROWSER_WS` unset (your laptop, `dpdp audit`, the test suite): Chromium is launched locally, as before, with a proxy (the compose proxy on `127.0.0.1:3128`, or the tests' fake web) unless `--no-proxy` was given.
 - `DPDP_BROWSER_WS=ws://browser:3000/` (compose sets it for the workers): `chromium.connect` to the browser server, sending the launch options in the `x-playwright-launch-options` header: the same `BROWSER_ARGS`, `chromiumSandbox: true` and the proxy. A remote browser without a proxy can reach nothing, so `open_browser` refuses to start one (every scan would otherwise end as "robots"). `expose_network` is never passed: it would tunnel the browser's traffic through the worker, around the proxy.
 
 `BROWSER_ARGS`: the 512 MB JavaScript heap cap, `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` (WebRTC may not use UDP outside the proxy, so a page finds no candidate address) and `--disable-quic` (no HTTP/3 over UDP; everything goes to the proxy over TCP).
@@ -84,7 +84,7 @@ Rules are read in order; the first that matches decides:
 
 Other settings: no caching (each scan sees the live site, and scans share nothing), `forwarded_for delete` (sites never see our internal addresses), no version string on error pages, no ICMP pinger (it needs a capability). **Size cap:** `reply_body_max_size 50 MB`, in line with the 50 MB evidence cap. It holds for plain HTTP only: inside an HTTPS tunnel Squid sees no reply, so there the collector's own caps hold.
 
-The proxy container is locked down too: read-only, no capabilities, no new privileges, 512 MB, no published port (SEC-ABUSE-02).
+The proxy container is locked down too: read-only, no capabilities, no new privileges, 512 MB (SEC-ABUSE-02). Its port is published on `127.0.0.1` only (`DPDP_PROXY_PORT`, default 3128), so `dpdp audit` on this machine goes through it: `docker compose up -d proxy`, then `uv run dpdp audit <url> --proxy http://127.0.0.1:3128` (task 2.6: a scan without a proxy needs an explicit `--no-proxy`). Nothing beyond this machine can reach it; the test stack publishes nothing.
 
 **Refusal log (for task 2.6).** Every request is one JSON line on the proxy's standard output (`docker compose logs proxy`). Query strings are dropped (Squid's `strip_query_terms`).
 

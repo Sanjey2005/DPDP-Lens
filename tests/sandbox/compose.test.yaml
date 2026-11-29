@@ -36,6 +36,7 @@ services:
       sandbox:
         aliases: [private.example.test]  # a public-looking name for a private address
   proxy:
+    ports: !reset []
     volumes: !override
       - ./deploy/squid/squid.conf:/etc/squid/squid.conf:ro
       - ./deploy/squid/test-fake-web.conf:/etc/squid/local.conf:ro

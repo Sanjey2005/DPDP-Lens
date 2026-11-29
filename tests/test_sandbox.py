@@ -18,7 +18,9 @@ import textwrap
 from urllib.parse import urlsplit
 
 import pytest
+import yaml
 
+from dpdp_lens.cli import main
 from dpdp_lens.collect import collector
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -300,7 +302,8 @@ def test_proxy_refuses_internal_destinations_and_logs_why(stack):
 
 
 def test_proxy_and_browser_publish_no_port(stack):
-    """SEC-ABUSE-02: nothing outside the compose networks can use the proxy."""
+    """SEC-ABUSE-02: nothing outside the compose networks can use the proxy. (The test
+    stack resets the proxy's localhost port; compose.yaml's is checked without Docker.)"""
     for service in ("proxy", "browser"):
         ports = stack.inspect(service)["NetworkSettings"]["Ports"] or {}
         assert all(not bindings for bindings in ports.values()), service
@@ -625,11 +628,40 @@ class FakePlaywright:
 def test_open_browser_launches_here_without_dpdp_browser_ws(monkeypatch):
     monkeypatch.delenv("DPDP_BROWSER_WS", raising=False)
     p = FakePlaywright()
-    collector.open_browser(p, None)
+    proxy = {"server": "http://127.0.0.1:3128"}
+    collector.open_browser(p, proxy)
+    collector.open_browser(p, None, no_proxy=True)  # only when asked for explicitly
     assert p.chromium.calls == [
-        ("launch", {"proxy": None, "args": collector.BROWSER_ARGS})
+        ("launch", {"proxy": proxy, "args": collector.BROWSER_ARGS}),
+        ("launch", {"proxy": None, "args": collector.BROWSER_ARGS}),
     ]
     assert "--disable-quic" in collector.BROWSER_ARGS
+
+
+def test_no_browser_starts_without_a_proxy_unless_asked(monkeypatch, tmp_path, capsys):
+    """Without a proxy a local Chromium follows sub-resource and frame redirects, and
+    resolves names again, past the collector's checks (task 2.6 review)."""
+    monkeypatch.delenv("DPDP_BROWSER_WS", raising=False)
+    p = FakePlaywright()
+    with pytest.raises(RuntimeError, match="--no-proxy"):
+        collector.open_browser(p, None)
+    with pytest.raises(RuntimeError, match="docker compose up -d proxy"):
+        collector.Collector("https://a.test/", tmp_path)
+    assert p.chromium.calls == []
+    with pytest.raises(SystemExit):  # dpdp audit needs --proxy or --no-proxy
+        main(["audit", "https://a.test/"])
+    assert "--proxy" in capsys.readouterr().err
+    with pytest.raises(SystemExit):  # not both
+        main(["audit", "https://a.test/", "--proxy", "http://x:3128", "--no-proxy"])
+
+
+def test_compose_publishes_the_proxy_on_localhost_only():
+    """The laptop's dpdp audit uses the compose proxy; nothing beyond this machine can."""
+    with open(os.path.join(REPO, "compose.yaml")) as f:
+        compose = yaml.safe_load(f)
+    ports = compose["services"]["proxy"]["ports"]
+    assert ports and all(p.startswith("127.0.0.1:") for p in ports)
+    assert "ports" not in compose["services"]["browser"]
 
 
 def test_open_browser_connects_to_the_sandbox_with_fixed_options(monkeypatch):

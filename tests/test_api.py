@@ -177,6 +177,20 @@ def test_a_user_over_the_daily_limit_is_refused(app):
     assert submit(a).status_code == 201
 
 
+def test_the_daily_limit_comes_before_the_dns_question(app, monkeypatch):
+    """Task 2.6 review: a user over the limit cannot make the API ask DNS."""
+    asked = []
+    monkeypatch.setattr(
+        "dpdp_lens.collect.urlcheck.resolve",
+        lambda host: asked.append(host) or ["100.0.0.1"],
+    )
+    a = sign_up(app, "a@example.test")
+    assert submit(a, "https://first.test/").status_code == 201
+    sql(app, "UPDATE users SET daily_scan_limit = 1")
+    assert submit(a, "https://second.test/").status_code == 429
+    assert asked == ["first.test"]
+
+
 def test_scan_url_basic_checks(app):
     a = sign_up(app, "a@example.test")
     for bad in (
@@ -192,7 +206,6 @@ def test_scan_url_basic_checks(app):
         "http://exa mple.com/",
         "http://example.com\t/",
         "http://exam\x00ple.com/",
-        "http://under_score.test/",
         "http://a.test:99999/",
     ):
         assert submit(a, bad).status_code == 400, bad
