@@ -6,8 +6,8 @@
 #
 # Networks (docs/how-it-works/sandbox.md):
 #   default   db, api                  normal bridge: the published localhost ports
-#   backend   db, migrate, worker      internal: no route out
-#   sandbox   worker, browser, proxy   internal: no route out
+#   backend   db, migrate, worker      internal and isolated: no route out, not even
+#   sandbox   worker, browser, proxy   to the host itself
 #   egress    proxy                    normal bridge: the only way to the internet
 # The browser shares no network with db or api. The worker has no route out of its own:
 # what it fetches itself (robots.txt) goes through the proxy too.
@@ -153,12 +153,18 @@ services:
     networks: [sandbox, egress]
     restart: unless-stopped
 
+# internal: no route out. gateway_mode_ipv4 isolated (Docker 28+): the bridge gets no
+# host address either, so a container cannot reach services on the host (anything
+# listening on 0.0.0.0) through the network's gateway. Plain internal networks allow that.
+x-isolated: &isolated
+  internal: true
+  driver_opts:
+    com.docker.network.bridge.gateway_mode_ipv4: isolated
+
 networks:
   default:
-  backend:
-    internal: true
-  sandbox:
-    internal: true
+  backend: *isolated
+  sandbox: *isolated
   egress:
 
 volumes:

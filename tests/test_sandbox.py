@@ -8,11 +8,14 @@ reaches a real website. Needs Docker; DPDP_SKIP_SANDBOX_TESTS=1 skips the module
 Docs: docs/how-it-works/sandbox.md.
 """
 
+import ipaddress
 import json
 import os
 import shutil
+import socket
 import subprocess
 import textwrap
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -198,6 +201,35 @@ print(json.dumps({{"db": tcp("db", 5432), "site": tcp("{stack.site_ip}", 80)}}))
     assert seen == {"db": "connected", "site": "OSError"}
 
 
+def test_browser_cannot_reach_the_host_through_a_gateway(stack):
+    """A plain internal network still gives the host an address on its bridge, and
+    through it a container reaches any host service listening on 0.0.0.0. compose.yaml
+    makes the internal networks "isolated", so the host has no address there."""
+    gateways = {}
+    for name in ("sandbox", "backend", "default"):
+        out = subprocess.run(
+            ["docker", "network", "inspect", f"{stack.project}_{name}"],
+            capture_output=True, text=True, check=True,
+        )  # fmt: skip
+        network = json.loads(out.stdout)[0]
+        config = network["IPAM"]["Config"][0]
+        # Isolated: no gateway at all; probe where it would be (the subnet's first host).
+        gateways[name] = config.get("Gateway") or str(
+            next(ipaddress.ip_network(config["Subnet"]).hosts())
+        )
+        if name != "default":
+            mode = network["Options"].get("com.docker.network.bridge.gateway_mode_ipv4")
+            assert network["Internal"] and mode == "isolated", name
+    probe = TCP + "print(json.dumps({n: tcp(ip, PORT) for n, ip in GATEWAYS.items()}))"
+    # A host service of our own, on every host address; never one of the owner's.
+    with socket.create_server(("0.0.0.0", 0)) as listener:
+        code = probe.replace("PORT", str(listener.getsockname()[1]))
+        code = code.replace("GATEWAYS", repr(gateways))
+        browser, api = stack.python("browser", code), stack.python("api", code)
+    assert api["default"] == "connected"  # the listener answers where a path exists
+    assert "connected" not in browser.values(), browser
+
+
 def test_a_public_page_loads_through_the_proxy(stack):
     seen = stack.python(
         "browser",
@@ -215,6 +247,9 @@ REFUSED = {
     "http://127.0.0.1/": "private_address",
     "http://169.254.169.254/latest/meta-data/": "private_address",
     "http://10.0.0.1/": "private_address",
+    "https://10.0.0.1/": "private_address",  # a CONNECT tunnel to a private address
+    "http://[64:ff9b::7f00:1]/": "private_address",  # NAT64 form of 127.0.0.1
+    "http://[2002:7f00:1::]/": "private_address",  # 6to4 form of 127.0.0.1
     "http://[::1]/": "private_address",
     "http://[::ffff:127.0.0.1]/": "private_address",  # logged as 127.0.0.1
     "http://private.example.test/": "private_address",  # a name for a private address
@@ -252,8 +287,9 @@ def test_proxy_refuses_internal_destinations_and_logs_why(stack):
     }
     for url, reason in REFUSED.items():
         logged = url.replace("[::ffff:127.0.0.1]", "127.0.0.1")
-        if url.startswith("https://"):
-            logged = logged.removeprefix("https://").rstrip("/")  # host:port
+        if url.startswith("https://"):  # a tunnel is logged as host:port
+            parts = urlsplit(url)
+            logged = f"{parts.hostname}:{parts.port or 443}"
         assert refusals.get(logged) == reason, url
 
 
@@ -279,6 +315,19 @@ WEBRTC = '''async () => {
   await new Promise(r => setTimeout(r, 2000));
   return found.length;
 }'''
+TO_SERVER = '''async () => {
+  const url = '127.0.0.1:3000/?launch-options=%7B%7D';
+  // no-cors: a plain cross-origin fetch would fail on CORS alone, proving nothing.
+  const fetched = await fetch('http://' + url, {mode: 'no-cors'})
+    .then(r => r.type, e => 'failed');
+  const ws = await new Promise(done => {
+    const s = new WebSocket('ws://' + url);
+    s.onopen = () => { s.close(); done('open'); };
+    s.onerror = () => done('error');
+    setTimeout(() => done('timeout'), 10000);
+  });
+  return {fetched, ws};
+}'''
 out = {}
 with sync_playwright() as p:
     browser = open_browser(p, {"server": "http://proxy:3128"})
@@ -286,9 +335,9 @@ with sync_playwright() as p:
     out["status"] = page.goto(os.environ["SITE"]).status
     out["text"] = page.inner_text("h1")
     out["webrtc_candidates"] = page.evaluate(WEBRTC)
-    # The browser server listens in this container; a page must not reach it.
-    out["page_to_browser_server"] = page.evaluate(
-        "() => fetch('http://127.0.0.1:3000/').then(r => r.status, e => 'failed')")
+    # The browser server listens in this container, and it reads launch options even
+    # from the URL query; a page must not reach it.
+    out["page_to_browser_server"] = page.evaluate(TO_SERVER)
     me, chrome = os.readlink("/proc/self/ns/user"), []
     for d in Path("/proc").iterdir():
         try:
@@ -311,7 +360,15 @@ def test_remote_browser_loads_the_page_with_its_sandbox_and_no_webrtc(stack):
     )
     assert seen["status"] == 200 and seen["text"] == MARKER
     assert seen["webrtc_candidates"] == 0  # SEC-BRW-09: no address for a page to find
-    assert seen["page_to_browser_server"] == "failed"
+    # The WebSocket would open if the page reached the server. A no-cors fetch looks the
+    # same either way (an opaque reply), so the proxy log is the proof for both.
+    assert seen["page_to_browser_server"]["ws"] == "error"
+    refused = {
+        (e["method"], e["url"].split("?")[0])
+        for e in stack.proxy_log()
+        if "127.0.0.1:3000" in e["url"] and e["refused"] == "port"
+    }
+    assert refused == {("GET", "http://127.0.0.1:3000/"), ("CONNECT", "127.0.0.1:3000")}
     # Chromium's own sandbox is on: no --no-sandbox, and some of its processes run in
     # user namespaces of their own.
     assert seen["chrome"] and not any(no_sandbox for no_sandbox, _ in seen["chrome"])
