@@ -12,7 +12,7 @@ collectors ──► Facts (typed, versioned) ──┐
 rules/ruleset.yaml ──► load_rules() ──────┘
 ```
 
-## Facts (`facts.py`, schema version 1.0)
+## Facts (`facts.py`, schema version 1.1)
 
 One block per evidence source: `runtime`, `consent`, `page`, `transport`, `policy`, `apk` (placeholder). Three conventions hold everywhere:
 

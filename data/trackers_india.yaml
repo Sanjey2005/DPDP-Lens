@@ -1,0 +1,35 @@
+# Indian tracking services that the pinned list (data/trackers/) misses.
+# `hosts` also match their subdomains. Add an entry only with a public page that names
+# the host and says what the service does; no entry from memory.
+# Every source below was read on 2026-11-29.
+
+domains:
+  - hosts: [wzrkt.com]
+    owner: CleverTap
+    category: analytics
+    source: https://developer.clevertap.com/docs/sdk-endpoints
+
+  - hosts:
+      - cdn.widgets.webengage.com
+      - ssl.widgets.webengage.com
+      - widgets.in.webengage.com
+      - widgets.ksa.webengage.com
+      - widgets.eug.webengage.com
+    owner: WebEngage
+    category: marketing
+    source: https://docs.webengage.com/docs/web-getting-started
+
+  - hosts: [cdnt.netcoresmartech.com]
+    owner: Netcore
+    category: marketing
+    source: https://developer.netcorecloud.com/docs/direct-js-integration
+
+  - hosts: [static-cdn.trackier.com]
+    owner: Trackier
+    category: advertising  # ad attribution
+    source: https://help.trackier.com/en/articles/8153314-trackier-web-sdk
+
+  - hosts: [ortb.vdo.ai]
+    owner: VDO.AI
+    category: advertising
+    source: https://docs.prebid.org/dev-docs/bidders/vdoai.html
