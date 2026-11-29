@@ -16,7 +16,7 @@ Updated Sun 29 Nov 2026, night, by the Phase 1 orchestrator. The orchestrator ch
 - **On `main`, not pushed:** all of Phase 0 except 0.6 (You), and all of Phase 1 (1.1–1.11). 1,125 tests pass locally (about 8 minutes, mostly browser tests); ruff clean. CI now installs the Playwright browser; it has not run on GitHub yet.
 - **What works:** `uv run dpdp audit <url> [--fail-on serious]` scans a site within the responsible-scanning limits, applies rule set 0.3.0 (23 checks plus indicators) and writes `report.json` and `report.html` (score, coverage, fixes, evidence). All 29 fake sites match the answer table (667 verdicts).
 - **Checkpoint 1 (Thu 3 Dec) is ready.** Your items, the decisions made on your behalf and the plan gaps are in `docs/checkpoints.md`. Reports for your four sites are in `evidence/checkpoint1/r1`–`r4` (git-ignored).
-- **Marked done but still waiting for your check:** 0.7 site list, 1.2 answer table, 1.3 smoke evidence, 1.7 policy spot-check, 1.8 codebook test. Ticking them assumes you agree at the checkpoint; reopen any you do not.
+- **Built and merged, unticked until your check at Checkpoint 1:** 0.7 site list, 1.2 answer table, 1.3 real-site evidence, 1.7 policy spot-check, 1.8 codebook test. Tick each when you agree.
 - **Kept out of git (local only):** `data/sites.csv`, `data/sampling/`, `data/policies/` (six saved real policies), `evidence/`.
 - **Next:** Phase 2 (platform and security) from task 2.1, in a new orchestrator chat.
 - **Waiting on you:** 0.6; Checkpoint 1; a Groq key by Sun 6 Dec (3.6).
@@ -301,7 +301,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
   **Done when:** every check in section 7 has a quote and source, or is marked unverified.
 - [ ] **0.6 Mentor update and a law reviewer** · You · not blocking
   Send the mentor sections 1 to 3. Ask whether anyone can review our reading of the law (`docs/obligations.md`).
-- [x] **0.7 Site sample** · Claude (sonnet · high) drafts, You confirm
+- [ ] **0.7 Site sample** · Claude (sonnet · high) drafts, You confirm
   `data/sites.csv` (kept out of git): 150 sites, 10 sectors × 15, with domain, name, sector and a child-directed flag. The selection method goes in `docs/sampling.md`. Flags 10 dev sites and 50 test sites, chosen at random within sector with a fixed seed.
   **Done when:** the file validates (unique domains, sector counts) and you have read and agreed the list.
 - [x] **0.8 Threat model and responsible-scanning policy** · Claude (opus · high)
@@ -313,10 +313,10 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [x] **1.1 Facts contract, rule schema, rule engine** · Claude (opus · high)
   The typed "facts" that collectors produce; the YAML rule schema (ID, version, legal reference and quote, class, evidence needed, condition, weight, fix text); a loader that validates rules; an evaluator giving the four verdicts with evidence links; the option to switch any evidence source off; the `report.json` shape. Three rules encoded end to end on made-up facts.
   **Done when:** schema tests and one known-answer test per rule pass, including a run with a source switched off.
-- [x] **1.2 Fake-site set with an answer table** · Claude (sonnet · high) · needs 1.1
+- [ ] **1.2 Fake-site set with an answer table** · Claude (sonnet · high) · needs 1.1
   The fake sites from rule 8.1, each with a written list of the correct verdict for every check.
   **Done when:** the sites serve locally in a test, and you have read and agreed the answer table. The answers are fixed here, before any rule is written.
-- [x] **1.3 Runtime collector** · Claude (opus · high) · needs 1.2
+- [ ] **1.3 Runtime collector** · Claude (opus · high) · needs 1.2
   A Playwright collector: fresh browser profile per visit; records requests, cookie names and flags, a screenshot; enforces rule 8.2. Command: `dpdp collect <url>`.
   **Done when:** tests pass on every fake site; a robots.txt "disallow" and the page limit are each obeyed in a test; you run it on 3 real sites and the evidence folder looks right.
 - [x] **1.4 Tracker identification** · Claude (sonnet · high) · needs 1.3
@@ -328,10 +328,10 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [x] **1.6 Page discovery, forms, transport signals** · Claude (sonnet · high) · needs 1.3
   Finds the privacy policy, sign-up, login and contact pages, and saves the policy page text. Inspects forms without touching them: which personal-data fields, pre-ticked boxes, a notice or policy link nearby. HTTPS, HSTS and cookie flags.
   **Done when:** fake-site tests pass for N1, N7, N8, C5, C6, S1.
-- [x] **1.7 Policy text analysis, patterns mode** · Claude (opus · high) · needs 1.1
+- [ ] **1.7 Policy text analysis, patterns mode** · Claude (opus · high) · needs 1.1
   Works only on saved text and contains no network code. Cleans the text, splits it into passages with positions, detects language (not English gives "cannot determine"), and matches each policy check with patterns. Each hit keeps the quoted passage.
   **Done when:** tests on 5 saved real policies cover both "present" and "absent" cases; every "present" carries a quote that exists in the text; you have spot-checked the expected answers.
-- [x] **1.8 Labelling codebook** · Claude (sonnet · high) · needs 0.5
+- [ ] **1.8 Labelling codebook** · Claude (sonnet · high) · needs 0.5
   `docs/labelling-codebook.md`: for each check and each RQ2 question, exactly how a person decides yes, no or unclear, with examples.
   **Done when:** you can decide every check for one site from the codebook alone, without asking a question.
 - [x] **1.9 Rules for the single-source checks** · Claude (opus · high) · needs 0.5, 1.4, 1.5, 1.6, 1.7
