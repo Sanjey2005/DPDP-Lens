@@ -70,6 +70,20 @@ def audit_command(args) -> int:
     return 0
 
 
+def compare_command(args) -> int:
+    import json
+
+    from dpdp_lens import compare
+
+    try:
+        old, new = (json.loads(Path(p).read_text("utf-8")) for p in (args.old, args.new))
+        print(compare.as_text(compare.compare(old, new)))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"cannot compare: {error!r} (give two report.json files)", file=sys.stderr)
+        return 2
+    return 0
+
+
 def worker_command(args):
     import logging
     import os
@@ -195,6 +209,12 @@ def main(argv=None):
         help="exit 1 when a serious gap (rules marked serious), any scored gap, or "
         "nothing (default) is found; serious and any also fail a scan with no score",
     )
+    diff = commands.add_parser(
+        "compare",
+        help="compare two report.json files of the same site: fixed, still open, new",
+    )
+    diff.add_argument("old", help="the earlier report.json")
+    diff.add_argument("new", help="the later report.json")
     work = commands.add_parser(
         "worker",
         help="take scan jobs from the database queue and run them, one at a time",
@@ -225,6 +245,8 @@ def main(argv=None):
         collect_command(args)
     elif args.command == "audit":
         return audit_command(args)
+    elif args.command == "compare":
+        return compare_command(args)
     elif args.command == "worker":
         worker_command(args)
     elif args.command == "invite":

@@ -50,5 +50,5 @@ The end-to-end test runs uvicorn in a thread on a free local port, one real work
 
 - A refused anti-forgery check answers with the API's JSON message, not a page; it only happens to forged or very old forms.
 - After sign-in you always land on "my scans", not the page you first asked for.
-- No delete button yet; `DELETE /api/scans/{id}` exists. Re-scan and compare are task 3.3.
+- No delete button yet; `DELETE /api/scans/{id}` exists. Re-scan and compare: see `rescan-compare.md`.
 - Times are shown in UTC.
