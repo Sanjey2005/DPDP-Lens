@@ -31,8 +31,12 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync
       - run: uv run playwright install --with-deps chromium
+      # Every scan goes through the egress proxy, which refuses private and internal
+      # addresses (docs/how-it-works/sandbox.md). It listens on 127.0.0.1:3128 only.
+      - name: Start the egress proxy
+        run: docker compose up -d --wait proxy
       - name: Audit the staging site
-        run: uv run dpdp audit "$STAGING_URL" --out dpdp-audit --fail-on serious
+        run: uv run dpdp audit "$STAGING_URL" --proxy http://127.0.0.1:3128 --out dpdp-audit --fail-on serious
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v4
