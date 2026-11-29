@@ -13,9 +13,9 @@ Owners used below: **You** (Sanjey), **Team** (the other three members), **Claud
 
 Updated Sun 29 Nov 2026, night, by the Phase 2 orchestrator. The orchestrator chat keeps this block current (see `ORCHESTRATOR.md`).
 
-- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), all of Phase 1 (1.1–1.11), and 2.1 (Postgres schema with Alembic migrations; see `docs/how-it-works/database.md`). 1,140 tests pass locally (about 7 minutes); ruff clean.
+- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), all of Phase 1 (1.1–1.11), 2.1 (Postgres schema with Alembic migrations; `docs/how-it-works/database.md`) and 2.3 (FastAPI with invite sign-up, throttled sign-in, CSRF, owner-only scans, daily limit, deny list; `docs/how-it-works/api.md`). 1,140+ tests pass locally (about 7 minutes); ruff clean.
 - **What works:** `uv run dpdp audit <url> [--fail-on serious]` scans a site within the responsible-scanning limits, applies rule set 0.3.0 and writes `report.json` and `report.html`. The database schema migrates up and down (`docker compose up -d db`, `uv run alembic upgrade head`).
-- **Phase 2 in progress:** 2.2 (queue and workers) and 2.3 (API, sign-in) running in their own worktrees on branches `task-2-2-queue` and `task-2-3-api`. Then 2.4 after 2.3, 2.5 after 2.2, 2.6 last. Owner's Phase 2 answers (limits, throttling, invites, 50 MB cap, deny list) are in `docs/checkpoints.md`.
+- **Phase 2 in progress:** 2.2 (queue and workers, branch `task-2-2-queue`) in review; 2.4 (audit log, branch `task-2-4-audit-log`) running. Then 2.5 after 2.2, 2.6 last. Owner's Phase 2 answers (limits, throttling, invites, 50 MB cap, deny list) are in `docs/checkpoints.md`.
 - **Checkpoint 1 (Thu 3 Dec) is ready.** Items, decisions made on your behalf and plan gaps are in `docs/checkpoints.md`.
 - **Built and merged, unticked until your check at Checkpoint 1:** 0.7 site list, 1.2 answer table, 1.3 real-site evidence, 1.7 policy spot-check, 1.8 codebook test.
 - **Kept out of git (local only):** `data/sites.csv`, `data/sampling/`, `data/policies/`, `data/deny-list.txt`, `evidence/`.
@@ -354,7 +354,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [ ] **2.2 Job queue and workers** · Claude (opus · high) · needs 2.1
   Jobs claimed safely by many workers, retries with back-off, per-site rate limit, time limits, failures stored with a reason. `docker compose up --scale worker=N`.
   **Done when:** a test with 8 workers shows no job taken twice, and a killed worker's job is picked up again. A scan whose stored evidence passes a fixed size cap is stopped and marked failed with that reason, shown by a test.
-- [ ] **2.3 API, sign-in, per-user isolation, scan limit** · Claude (opus · high) · needs 2.1
+- [x] **2.3 API, sign-in, per-user isolation, scan limit** · Claude (opus · high) · needs 2.1
   Submit a scan, check status, fetch a report, fetch aggregates. Hashed passwords. Sign-up needs an invite code. Each user has a daily scan limit. Every query is limited to the owner. Aggregates are built only from the study data set, never from other users' private scans.
   **Done when:** tests show user B cannot read or list user A's scans, reports or evidence files; the aggregates contain nothing from a private scan; a user over the limit is refused. Also: repeated failed sign-ins for one account or address are slowed and then refused for a while; every state-changing request needs an anti-forgery (CSRF) token and a test shows a forged request is refused; a site on the deny list (`data/deny-list.txt`, kept out of git, for sites that ask not to be scanned) is refused at the API and again in the collector.
 - [ ] **2.4 Audit log** · Claude (opus · high) · needs 2.3
