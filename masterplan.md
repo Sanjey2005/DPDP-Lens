@@ -23,7 +23,8 @@ Updated Sun 29 Nov 2026, evening. The orchestrator chat keeps this block current
 - **Merged, waiting for your look:** 1.3 runtime collector. Smoke evidence for your 4 sites is in `evidence/smoke/s1`–`s4` (git-ignored); s1 was blocked with a 403, recorded, not retried. An independent security review found 9 gaps; all fixed with tests and merged.
 - **Done:** 1.4 trackers (Disconnect list, CC BY-NC-SA 4.0; Public Suffix List), 1.6 pages/forms/transport.
 - **Done:** 1.5 consent flow; `dpdp collect` now gathers all facts in one run (home, pages, reject, accept within 8 loads).
-- **Running:** 1.9. Next: 1.10, then finish 1.11.
+- **Done:** 1.9 rules (rule set 0.2.0): all 609 single-source verdicts on the 29 fake sites match the answer table.
+- **Running:** 1.10, then finishing 1.11 (same worker).
 - **Owner answers (Sun 29 Nov):** smoke-test sites for 1.3 and Checkpoint 1: india.gov.in, flipkart.com, thehindu.com, plus stotradhwani.com (the owner's own site). Real policies for 1.7: those four plus practo.com and byjus.com, policy page only, kept out of git, tests using them skip in CI. Sectors: e-commerce, banking/fintech, insurance, health, edtech, travel, news/media, telecom, food delivery, government services.
 - **Waiting on you:** 0.6; the "You" checks of 0.7, 1.2, 1.7, 1.8 (saved for Checkpoint 1); a Groq key by Sun 6 Dec (3.6).
 - **GitHub:** holds the first commit only. You push at checkpoints. CI has not run there yet.
@@ -340,7 +341,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [ ] **1.8 Labelling codebook** · Claude (sonnet · high) · needs 0.5
   `docs/labelling-codebook.md`: for each check and each RQ2 question, exactly how a person decides yes, no or unclear, with examples.
   **Done when:** you can decide every check for one site from the codebook alone, without asking a question.
-- [ ] **1.9 Rules for the single-source checks** · Claude (opus · high) · needs 0.5, 1.4, 1.5, 1.6, 1.7
+- [x] **1.9 Rules for the single-source checks** · Claude (opus · high) · needs 0.5, 1.4, 1.5, 1.6, 1.7
   The N, C, K, R, B and S checks as rules, each with its legal quote. Fix text names the exact tracker, page or form field taken from the evidence.
   **Done when:** verdicts on every fake site match the 1.2 answer table.
 - [ ] **1.10 Fusion rules, scoring, end-to-end audit, build mode** · Claude (opus · high) · needs 1.9
