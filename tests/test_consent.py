@@ -1,8 +1,7 @@
 """Consent flow (task 1.5) against the fake sites. No test touches a real website.
 
-The tracker classifier is task 1.4's. Here ``trackers.yaml`` stands in for it, so the
-facts can be checked end to end. ``verdict`` is the reading of C1-C4 and C3b that the
-answer table encodes; task 1.9 turns it into rules.
+Trackers are named by task 1.4's classifier. ``verdict`` is the reading of C1-C4 and
+C3b that the answer table encodes; task 1.9 turns it into rules.
 """
 
 import itertools
@@ -10,30 +9,21 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from fakesites.server import FakeWeb, load_trackers
+from fakesites.server import FakeWeb
 from playwright.sync_api import sync_playwright
 from test_collector import SITES, hits, options
 from test_fakesites import ANSWERS, home
 
+from dpdp_lens.cli import main
 from dpdp_lens.collect import Limits
-from dpdp_lens.collect.consent import CMP_RULES, Flow, build_facts, scan_consent
+from dpdp_lens.collect.consent import CMP_RULES, Flow, build_facts, scan_site
 
-TRACKERS = {t["host"]: t for a, t in load_trackers().items() if a != "unknown"}
 CHECKS = ["C1", "C2", "C3", "C3b", "C4"]
 
 
-def tracker(host):
-    return TRACKERS.get(host)
-
-
-def tracking_cookie(cookie):
-    return cookie["name"] in ("_ga", "_fbp") or cookie["domain"].lstrip(".") in TRACKERS
-
-
-def scan(web, name, out, **extra):
-    return scan_consent(
-        home(name), out, tracker, tracking_cookie, **options(web, **extra)
-    )
+def scan(web, name, out, pages=False, **extra):
+    """The consent visits alone by default; test_pages covers 1.6's pages."""
+    return scan_site(home(name), out, pages=pages, **options(web, **extra))
 
 
 def verdict(facts, check):
@@ -195,13 +185,6 @@ def test_page_budget_leaves_the_rest_unknown(fake_web, tmp_path):
     assert consent.trackers_after_accept is None and consent.withdrawal_found is None
 
 
-def test_without_a_classifier_tracker_lists_stay_none(fake_web, tmp_path):
-    facts = scan_consent(home("compliant"), tmp_path, **options(fake_web))
-    assert facts.consent.banner_found is True
-    assert facts.consent.trackers_after_reject is None
-    assert facts.runtime.trackers_before_action is None
-
-
 def test_a_consent_manager_is_left_undecided():
     record = {
         "visits": {
@@ -217,8 +200,12 @@ def test_a_consent_manager_is_left_undecided():
             }
         }
     }
-    runtime = {"status": "ok", "visits": [{"id": "v1", "notes": [], "requests": []}]}
-    consent, _ = build_facts(record, runtime)
+    runtime = {
+        "status": "ok",
+        "target": "https://x.test/",
+        "visits": [{"id": "v1", "notes": [], "requests": []}],
+    }
+    consent = build_facts(record, runtime)
     assert consent.banner_found is None and consent.banner is None
 
 
@@ -235,3 +222,30 @@ def test_known_banner_product_is_named():
         browser.close()
     assert found["vendor"] in {"onetrust", "onetrust_banner"}
     assert [b["kind"] for b in found["buttons"]] == ["accept", "reject"]
+
+
+def test_one_scan_reads_pages_and_consent_within_8_loads(fake_web, tmp_path):
+    facts = scan(fake_web, "many-pages", tmp_path, pages=True)
+    runtime = json.loads((tmp_path / "runtime.json").read_text("utf-8"))
+    labels = [v["label"] for v in runtime["visits"]]
+    assert runtime["page_loads"] <= 8 and len(labels) > 3
+    assert labels[0] == "no-action" and labels[-2:] == ["reject", "accept"]
+    assert all(label.startswith(("page:", "probe:")) for label in labels[1:-2])
+    assert facts.page is not None and facts.policy is not None
+    assert facts.consent.banner_found is False  # many-pages has no banner
+
+
+def test_cli_collect_runs_every_collector(fake_web, tmp_path, capsys):
+    out = tmp_path / "scan"
+    # http-only: the CLI has no certificate exception, so a plain-HTTP fake site
+    main(
+        ["collect", home("http-only"), "--out", str(out), "--proxy", fake_web.proxy_url]
+    )
+    assert "status: ok" in capsys.readouterr().out
+    labels = [
+        v["label"] for v in json.loads((out / "runtime.json").read_text())["visits"]
+    ]
+    assert labels[0] == "no-action" and labels[-2:] == ["reject", "accept"]
+    facts = json.loads((out / "facts.json").read_text("utf-8"))
+    assert facts["consent"]["banner_found"] is False
+    assert facts["runtime"] and facts["page"] and facts["transport"]

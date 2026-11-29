@@ -13,9 +13,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-FACTS_SCHEMA_VERSION = (
-    "1.1"  # 1.1: consent reject layer, cookies after reject, withdrawal
-)
+# 1.1: page and transport fields (1.6); 1.2: consent reject layer, cookies after
+# reject, withdrawal (1.5).
+FACTS_SCHEMA_VERSION = "1.2"
 
 
 class Source(StrEnum):
@@ -73,11 +73,15 @@ class Cookie(Fact):
     secure: bool
     http_only: bool
     same_site: Literal["Strict", "Lax", "None"] | None = None
+    owner: str | None = None
+    category: str | None = None
 
 
 class RuntimeFacts(SourceFacts):
     trackers_before_action: list[TrackerHit] | None = None
     tracking_cookies_before_action: list[Cookie] | None = None
+    # Third parties that are not counted: known infrastructure, or "unclassified".
+    other_third_parties: list[TrackerHit] | None = None
 
 
 # --- consent: banner and the reject / accept visits ---
@@ -123,19 +127,49 @@ class Link(Fact):
 
 
 class Form(Fact):
+    """A form that asks for personal data or has a consent box. Read from the DOM only."""
+
     page_url: str
+    # As written, query values dropped. "" = none written, or no <form> tag.
     action: str
+    method: str = "get"  # "" for inputs outside any <form>
+    # name, email, phone, aadhaar, pan, date_of_birth, address, password
     personal_fields: list[str]
-    pre_ticked: list[str]
-    notice_link_nearby: bool | None = None
+    pre_ticked: list[str]  # labels of every box ticked before the visitor touched it
+    pre_ticked_consent: list[str] = []  # those whose label records consent
+    asks_consent: bool | None = None
+    notice_link_nearby: bool | None = None  # in or next to the form, on its own page
+
+
+class Contact(Fact):
+    """A business contact for data questions published on a page other than the notice."""
+
+    page_url: str
+    quotes: list[str]
+
+
+class Skipped(Fact):
+    """A page the scan meant to read and could not: budget, robots, PDF, error."""
+
+    url: str
+    kind: str  # policy, signup, contact, login, indian_notice, http_probe
+    reason: str
 
 
 class PageFacts(SourceFacts):
+    # Lists of findings are None, not [], when none was found but a page that could hold
+    # one was not read.
     privacy_links: list[Link] | None = (
         None  # links from the home page to a privacy notice
     )
-    notice_languages: list[str] | None = None
+    notice_languages: list[str] | None = None  # "en", "hi", ... of the notice versions
+    indian_notice_languages: list[str] | None = None  # the same without English
+    data_contacts: list[Contact] | None = None
     forms: list[Form] | None = None
+    consent_forms: list[Form] | None = None  # ask consent and ask for personal data
+    consent_forms_without_notice: list[Form] | None = None
+    preticked_consent_forms: list[Form] | None = None
+    skipped: list[Skipped] | None = None
 
 
 # --- transport ---
@@ -143,8 +177,11 @@ class PageFacts(SourceFacts):
 
 class TransportFacts(SourceFacts):
     https_enforced: bool | None = None
-    hsts: bool | None = None
+    hsts: bool | None = None  # None when no HTTPS reply was seen
+    # Forms asking for personal data that are served or submitted over plain HTTP.
     insecure_form_posts: list[Form] | None = None
+    # Every cookie seen on the pages read, with its flags.
+    cookies: list[Cookie] | None = None
 
 
 # --- policy: saved notice text; evidence spans are offsets into that text ---
@@ -178,7 +215,7 @@ class ApkFacts(SourceFacts):
 
 
 class Facts(Strict):
-    schema_version: Literal["1.1"] = FACTS_SCHEMA_VERSION
+    schema_version: Literal["1.2"] = FACTS_SCHEMA_VERSION
     target: str
     scan_date: date
     runtime: RuntimeFacts | None = None

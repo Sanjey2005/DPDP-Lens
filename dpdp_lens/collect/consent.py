@@ -19,19 +19,13 @@ Docs: docs/how-it-works/consent-flow.md.
 import json
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError
 
 from dpdp_lens.collect.collector import Collector, Refused, Stop
-from dpdp_lens.facts import (
-    Banner,
-    ConsentFacts,
-    Cookie,
-    EvidenceRef,
-    Facts,
-    TrackerHit,
-    Withdrawal,
-)
+from dpdp_lens.facts import Banner, ConsentFacts, EvidenceRef, Facts, Withdrawal
+from dpdp_lens.trackers import CUT_OFF, third_parties, tracking_cookies
 
 CMP_RULES = json.loads((Path(__file__).parent / "cmp_rules.json").read_text("utf-8"))
 
@@ -124,7 +118,14 @@ FIND = """([rules, wordsSrc, kinds, mark]) => {
             leaves: e.tagName === 'A' && !!e.getAttribute('href') &&
                     !/^(#|javascript:)/.test(e.getAttribute('href'))};
   });
-  return {vendor, text: (root.innerText || '').slice(0, 2000), buttons: found};
+  let box = 'banner';
+  if (mark !== 'banner') {  // a withdraw control: its parent is the container to name
+    const parent = found.length &&
+      document.querySelector(`[data-dpdp-lens="${found[0].mark}"]`).parentElement;
+    box = parent && !['BODY', 'HTML'].includes(parent.tagName) ? mark : null;
+    if (box) parent.setAttribute('data-dpdp-lens', mark);
+  }
+  return {vendor, box, text: (root.innerText || '').slice(0, 2000), buttons: found};
 }"""
 WORDS = r"cookie|consent|privacy|tracking|personal data|your data|कुकी|सहमति|गोपनीयता"
 
@@ -167,11 +168,17 @@ class Flow:
         return next((b for b in found["buttons"] if b["kind"] == wanted), None)
 
     def click(self, visit, found, button):
-        locator = found["frame"].locator(f'[data-dpdp-lens="{button["mark"]}"]')
+        """Click through the collector, naming the container the button must sit in."""
+        frame = found["frame"]
+        if found["box"] is None:
+            visit.note(f"not clicked: {button['text']!r} sits in no container")
+            return False
+        locator = frame.locator(f'[data-dpdp-lens="{button["mark"]}"]')
+        box = frame.locator(f'[data-dpdp-lens="{found["box"]}"]')
         try:
-            return visit.click_consent(locator)
+            return visit.click_consent(locator, banner=box)
         except PlaywrightError as error:
-            visit.notes.append(f"click failed: {str(error).splitlines()[0][:200]}")
+            visit.note(f"click failed: {str(error).splitlines()[0][:200]}")
             return False
 
     def shoot(self, found):
@@ -241,11 +248,19 @@ class Flow:
 
     # --- the method ---
 
-    def run(self):
+    def run(self, pages=None):
+        """No-action visit, then ``pages(home_visit)`` if given, then reject and accept.
+
+        The reject and accept visits load the address the home page ended on, so a
+        redirect is not paid for twice.
+        """
         visit, entry = self.open_visit("no-action")
         if visit:
             found = self.find(visit)
             entry["banner"] = self.describe(found) if found else None
+            self.url = visit.page.url.split("#")[0]
+        if pages:
+            pages(visit)
         for label, wanted in (("reject", "reject"), ("accept", "accept")):
             visit, entry = self.open_visit(label)
             if visit and self.choose(visit, entry, wanted):
@@ -289,48 +304,26 @@ class Flow:
 # --- facts ---
 
 
-def _complete(visit):
-    return not any(n.startswith("requests truncated") for n in visit["notes"])
+def _truncated(visit):
+    return any(n.startswith("requests truncated") for n in visit["notes"])
 
 
-def _hits(requests, tracker):
-    seen = {}
-    for r in requests:
-        if r["host"] not in seen and (label := tracker(r["host"])):
-            seen[r["host"]] = TrackerHit(
-                host=r["host"],
-                owner=label.get("owner"),
-                category=label.get("category"),
-                evidence=[EvidenceRef(file="runtime.json", request_id=r["id"])],
-            )
-    return list(seen.values())
+def _sure(visit, found):
+    """As trackers.runtime_facts: an empty list from a cut-off visit is "could not tell"."""
+    cut_off = any(n.startswith(CUT_OFF) for n in visit["notes"])
+    return None if cut_off and not found else found
 
 
-def _cookies(cookies, tracking_cookie):
-    return [
-        Cookie(
-            name=c["name"],
-            domain=c["domain"],
-            secure=c["secure"],
-            http_only=c["http_only"],
-            same_site=c["same_site"],
-            evidence=[EvidenceRef(file="runtime.json")],
-        )
-        for c in cookies
-        if tracking_cookie(c)
-    ]
+def build_facts(record, runtime):
+    """ConsentFacts from the consent record and the runtime record (runtime.json shape).
 
-
-def build_facts(record, runtime, tracker=None, tracking_cookie=None):
-    """ConsentFacts from consent.json and runtime.json.
-
-    ``tracker(host)`` -> ``{"owner", "category"}`` or None, and ``tracking_cookie(cookie)``
-    -> bool, are task 1.4's classifier. Without them the tracker and cookie lists stay
-    None: which hosts are trackers is not this module's call. Returns (consent, before),
-    where ``before`` is (trackers, tracking cookies) seen on the no-action visit, for C1.
+    Trackers and tracking cookies are named by task 1.4's classifier (dpdp_lens.trackers).
+    C1's lists (trackers before any action) are the runtime block's, filled by the
+    collector from the no-action visit; they are not repeated here.
     """
     if runtime["status"] != "ok":
-        return None, (None, None)
+        return None
+    target = urlsplit(runtime["target"]).hostname or ""
     visits = {v["id"]: v for v in runtime["visits"]}
     entries = record["visits"]
     evidence = [EvidenceRef(file="consent.json")]
@@ -339,26 +332,18 @@ def build_facts(record, runtime, tracker=None, tracking_cookie=None):
     def visit_of(label):
         entry = entries.get(label, {})
         v = visits.get(entry.get("visit"))
-        return (entry, v) if v and _complete(v) else (entry, None)
+        return (entry, v) if v and not _truncated(v) else (entry, None)
 
-    before = (None, None)
     entry, v1 = visit_of("no-action")
     if v1 is None:
-        return facts, before
-    if tracker and tracking_cookie:
-        before = (
-            _hits(
-                [r for r in v1["requests"] if r["phase"] == "before_action"], tracker
-            ),
-            _cookies(v1["snapshots"][0]["cookies"], tracking_cookie),
-        )
+        return facts
     banner = entry.get("banner")
-    accept_found = banner and any(b["kind"] == "accept" for b in banner["buttons"])
     if banner is None:
         facts.banner_found = False
-        return facts, before
+        return facts
+    accept_found = any(b["kind"] == "accept" for b in banner["buttons"])
     if not accept_found or CONSENT_MANAGER.search(banner["text"]):
-        return facts, before  # a banner we cannot read, or a Consent Manager: None
+        return facts  # a banner we cannot read, or a Consent Manager: None
     facts.banner_found = True
     reject, v2 = visit_of("reject")
     accept, v3 = visit_of("accept")
@@ -373,7 +358,7 @@ def build_facts(record, runtime, tracker=None, tracking_cookie=None):
         reject_layer=reject_layer,
         evidence=evidence + shot,
     )
-    if tracker and tracking_cookie and reject_layer:
+    if reject_layer:
         after = [r for r in v2["requests"] if r["after"] == reject["action"]]
         known = {(c["name"], c["domain"]) for c in v2["snapshots"][0]["cookies"]}
         new = [
@@ -381,12 +366,11 @@ def build_facts(record, runtime, tracker=None, tracking_cookie=None):
             for c in v2["snapshots"][reject["snapshot"]]["cookies"]
             if (c["name"], c["domain"]) not in known
         ]
-        facts.trackers_after_reject = _hits(after, tracker)
-        facts.tracking_cookies_after_reject = _cookies(new, tracking_cookie)
+        facts.trackers_after_reject = _sure(v2, third_parties(after)[0])
+        facts.tracking_cookies_after_reject = _sure(v2, tracking_cookies(new, target))
     if v3 and accept.get("action"):
-        if tracker:
-            after = [r for r in v3["requests"] if r["after"] == accept["action"]]
-            facts.trackers_after_accept = _hits(after, tracker)
+        after = [r for r in v3["requests"] if r["after"] == accept["action"]]
+        facts.trackers_after_accept = _sure(v3, third_parties(after)[0])
         w = accept["withdrawal"]
         facts.withdrawal_found = w["found"]
         if w["found"]:
@@ -402,28 +386,41 @@ def build_facts(record, runtime, tracker=None, tracking_cookie=None):
                 steps_to_accept=w["steps_to_accept"],
                 evidence=refs,
             )
-    return facts, before
-
-
-def scan_consent(url, out, tracker=None, tracking_cookie=None, **options) -> Facts:
-    """Run the three visits, write consent.json and add the consent block to facts.json."""
-    out = Path(out)
-    with Collector(url, out, **options) as collector:
-        record = Flow(collector, url).run()
-    (out / "consent.json").write_text(
-        json.dumps(record, indent=1, ensure_ascii=False), "utf-8"
-    )
-    runtime = json.loads((out / "runtime.json").read_text("utf-8"))
-    facts = Facts.model_validate_json((out / "facts.json").read_text("utf-8"))
-    facts.consent, (trackers, cookies) = build_facts(
-        record, runtime, tracker, tracking_cookie
-    )
-    if facts.runtime is not None and not _incomplete_first(runtime):
-        facts.runtime.trackers_before_action = trackers
-        facts.runtime.tracking_cookies_before_action = cookies
-    (out / "facts.json").write_text(facts.model_dump_json(indent=1), "utf-8")
     return facts
 
 
-def _incomplete_first(runtime):
-    return not runtime["visits"] or not _complete(runtime["visits"][0])
+def scan_site(url, out, *, pages=True, **options) -> Facts:
+    """One site, every collector: the scan behind ``dpdp collect``.
+
+    Page loads (8 in all, redirect hops included), in this order:
+    1. the home page, no action (consent: banner; runtime: C1);
+    2. task 1.6's pages (notice, form page, Indian-language notice, HTTP probe, contact,
+       login), with ``RESERVE`` loads held back so the consent visits always get theirs;
+    3. the reject visit, 4. the accept visit (consent: C3b, C4, C2, C3).
+    Writes runtime.json, actions.json, consent.json and facts.json into ``out``.
+    """
+    from dpdp_lens.pages.scan import read_pages  # pages imports the collector
+
+    out = Path(out)
+    with Collector(url, out, **options) as collector:
+        flow = Flow(collector, url)
+        read = (
+            (lambda home: read_pages(collector, home, reserve=RESERVE))
+            if pages
+            else None
+        )
+        record = flow.run(read)
+        (out / "consent.json").write_text(
+            json.dumps(record, indent=1, ensure_ascii=False), "utf-8"
+        )
+        runtime = {
+            "status": collector.status,
+            "target": url,
+            "visits": [v.record() for v in collector.visits],
+        }
+        if consent := build_facts(record, runtime):
+            collector.blocks["consent"] = consent
+    return Facts.model_validate_json((out / "facts.json").read_text("utf-8"))
+
+
+RESERVE = 2  # loads held back during 1.6's pages for the reject and accept visits

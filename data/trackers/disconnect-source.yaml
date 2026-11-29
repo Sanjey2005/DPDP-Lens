@@ -1,0 +1,13 @@
+# The pinned open tracker list. The file is an unmodified copy; never edit it.
+# To update: copy the new services.json and LICENSE, change every field below, run the tests.
+# Not covered by this repository's MIT licence (see README, "Data licences").
+name: Disconnect tracking protection list (services.json)
+file: disconnect-services.json
+copyright: Copyright 2010-2026 Disconnect, Inc.
+licence: CC BY-NC-SA 4.0
+repository: https://github.com/disconnectme/disconnect-tracking-protection
+commit: 7a9e2be53189b8273f6929977ec92e0f5ae993b6
+commit_date: "2026-11-20"
+url: https://raw.githubusercontent.com/disconnectme/disconnect-tracking-protection/7a9e2be53189b8273f6929977ec92e0f5ae993b6/services.json
+fetched: "2026-11-29"
+sha256: de153048114393ef0c86635a861a31da7a5a548412a0b62634219517a3ec0eeb

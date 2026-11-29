@@ -11,13 +11,17 @@ DENY_FILE = Path(
 
 
 def collect_command(args):
-    from dpdp_lens.collect import collect  # imports Playwright only when needed
+    import json
+
+    # Imported here: Playwright loads only when a scan is asked for.
+    from dpdp_lens.collect.consent import scan_site
 
     host = urlsplit(args.url).hostname or "site"
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out = Path(args.out or f"evidence/scans/{stamp}-{host}")
     deny = DENY_FILE.read_text("utf-8").split() if DENY_FILE.is_file() else []
-    record = collect(args.url, out, proxy=args.proxy, deny=deny)
+    facts = scan_site(args.url, out, proxy=args.proxy, deny=deny)
+    record = json.loads((out / "runtime.json").read_text("utf-8"))
     requests = [r for v in record["visits"] for r in v["requests"]]
     shots = [s for v in record["visits"] for s in v["snapshots"]]
     print(f"status: {record['status']} {record['detail']}".rstrip())
@@ -27,6 +31,8 @@ def collect_command(args):
         f"cookies: {len(shots[0]['cookies']) if shots else 0}  "
         f"screenshot: {'yes' if shots and shots[0].get('screenshot') else 'no'}"
     )
+    found = facts.consent.banner_found if facts.consent else None
+    print(f"consent banner: {'could not tell' if found is None else found}")
     print(f"folder: {out}")
 
 
@@ -35,7 +41,8 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command")
     collect = commands.add_parser(
-        "collect", help="load a site's home page and keep the evidence"
+        "collect",
+        help="scan a site: home page, consent visits, notice and form pages; keep the evidence",
     )
     collect.add_argument("url")
     collect.add_argument(

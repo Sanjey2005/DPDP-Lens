@@ -19,4 +19,11 @@ See [`masterplan.md`](masterplan.md). Project rules are in [`CLAUDE.md`](CLAUDE.
 
 ## Licence
 
-MIT, see [`LICENSE`](LICENSE).
+MIT, see [`LICENSE`](LICENSE). It covers our code and our own data files, not the third-party data below.
+
+## Data licences
+
+| Data | Where | Licence |
+|---|---|---|
+| Disconnect tracking protection list, © Disconnect, Inc. Unmodified copy; commit, date and sha256 in [`data/trackers/disconnect-source.yaml`](data/trackers/disconnect-source.yaml) | `data/trackers/disconnect-services.json` | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): attribution, **non-commercial use only**, share alike. [Upstream](https://github.com/disconnectme/disconnect-tracking-protection) |
+| [Public Suffix List](https://publicsuffix.org/), the snapshot bundled in the pinned [`publicsuffixlist`](https://github.com/ko-zu/psl) package | installed by `uv sync`, not in this repository | [MPL 2.0](https://www.mozilla.org/MPL/2.0/) |

@@ -16,19 +16,23 @@ Docs: docs/how-it-works/runtime-collector.md.
 
 import hashlib
 import json
+import os
 import re
+import signal
+import threading
 import time
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
-from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
-from urllib.robotparser import RobotFileParser
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from dpdp_lens import __version__
-from dpdp_lens.facts import EvidenceRef, Facts, RuntimeFacts
+from dpdp_lens.collect.robots import Robots
+from dpdp_lens.facts import EvidenceRef, Facts
+from dpdp_lens.trackers import runtime_facts, site_of
 
 TOKEN = "DPDP-Lens"  # the name a site uses for us in robots.txt
 INFO_URL = "https://github.com/Sanjey2005/DPDP-Lens"
@@ -43,29 +47,46 @@ CONSENT_WORDS = re.compile(
     r"|स्वीकार|अस्वीकार|सहमत|ठीक",
     re.IGNORECASE,
 )
+# Text that is never consent wording, even next to it ("Accept and pay").
+DANGER_WORDS = re.compile(
+    r"\b(buy|pay|payment|order|checkout|cart|purchase|delete|remove|account|log ?in|"
+    r"log ?out|sign ?in|sign ?up|register|subscribe|unsubscribe|card|donate|download|"
+    r"install|submit|send|book)\b",
+    re.IGNORECASE,
+)
+# Speculation rules (<script type="speculationrules">, a Speculation-Rules header) make
+# Chromium prefetch or prerender pages, and on the pinned build some of those requests
+# never reach Playwright, so the gate cannot count them. Feature switches did not stop
+# them, and a second --disable-features replaces Playwright's own (both checked). So the
+# rules are neutralised: stripped from documents the gate serves, refused by an init
+# script when a page script sets them. ponytail: a script that builds one through
+# document.write or createContextualFragment gets past the init script; the egress
+# proxy (2.6) is the backstop.
+SPECULATION_TAG = re.compile(
+    rb"(<script\b[^>]*?\btype\s*=\s*[\"']?)\s*speculationrules", re.IGNORECASE
+)
+NO_SPECULATION = """(() => {
+  const off = v => String(v).trim().toLowerCase() === 'speculationrules';
+  const type = Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype, 'type');
+  Object.defineProperty(HTMLScriptElement.prototype, 'type', {...type,
+    set(v) { type.set.call(this, off(v) ? 'text/x-dpdp-lens-off' : v); }});
+  const setAttribute = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name, v) {
+    if (this instanceof HTMLScriptElement && String(name).toLowerCase() === 'type' && off(v))
+      v = 'text/x-dpdp-lens-off';
+    return setAttribute.call(this, name, v);
+  };
+})();"""
+BROWSER_ARGS = [
+    "--js-flags=--max-old-space-size=512",  # a memory-eating page crashes fast (SEC-BRW-04)
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",  # SEC-BRW-09
+]
+REDACTED = "[cookie value]"
 BLOCKED_STATUS = {401, 403, 429}
 CHALLENGE = re.compile(
     r"cf-chl|challenge-platform|captcha-delivery|px-captcha", re.IGNORECASE
 )
 RENDERABLE = ("text/html", "application/xhtml+xml", "text/plain")
-
-# Second-level suffixes seen on Indian sites. ponytail: not the Public Suffix List; swap
-# in a pinned copy if 1.4 adds one.
-TWO_PART = {
-    "co.in",
-    "gov.in",
-    "nic.in",
-    "org.in",
-    "net.in",
-    "ac.in",
-    "edu.in",
-    "res.in",
-    "gen.in",
-    "firm.in",
-    "ind.in",
-    "co.uk",
-    "com.au",
-}
 
 
 @dataclass(frozen=True)
@@ -79,8 +100,10 @@ class Limits:
     max_requests_per_visit: int = 1000
     max_url_chars: int = 2000
     max_text_chars: int = 2_000_000
-    max_file_bytes: int = 10_000_000
+    max_file_bytes: int = 10_000_000  # also the largest document the gate will show
     max_scan_bytes: int = 50_000_000
+    max_frames_per_visit: int = 20  # iframe documents; more are refused
+    max_log_entries: int = 5000  # actions.json and each visit's events
 
 
 class Refused(Exception):
@@ -95,19 +118,66 @@ class Stop(Exception):
         self.status, self.detail = status, detail
 
 
-def site_of(host: str) -> str:
-    """The registrable domain, naively: ``www.india.gov.in`` -> ``india.gov.in``."""
-    labels = (host or "").lower().rstrip(".").split(".")
-    n = 3 if ".".join(labels[-2:]) in TWO_PART else 2
-    return ".".join(labels[-n:])
-
-
 def scrub_url(url: str, limit: int = 2000) -> str:
-    """Drop query values (they can carry IDs) and the fragment; keep the keys."""
+    """Drop query values, bare query tokens, user:password@ and the fragment; keep keys."""
     parts = urlsplit(url)
-    keys = [k for k, _ in parse_qsl(parts.query, keep_blank_values=True)]
+    keys = [p.split("=", 1)[0] for p in parts.query.split("&") if "=" in p]
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    netloc = f"{host}:{port}" if port else host
     query = "&".join(f"{k}=" for k in keys)
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))[:limit]
+    return urlunsplit((parts.scheme, netloc, parts.path, query, ""))[:limit]
+
+
+URL_IN_TEXT = re.compile(r"\b(?:https?|wss?)://[^\s\"'<>]+")
+
+
+def scrub_text(text: str, limit: int = 500) -> str:
+    """Scrub every URL inside a message (Playwright errors quote the full URL)."""
+    return URL_IN_TEXT.sub(lambda m: scrub_url(m.group()), str(text))[:limit]
+
+
+def redact(text: str, cookies: list[dict]) -> str:
+    """Replace each cookie value found in saved page text.
+
+    ponytail: values shorter than 8 characters are left ("1", "en", "accept"): they
+    identify nobody and replacing them would garble the page. Lower it if one does.
+    """
+    for value in {c.get("value", "") for c in cookies}:
+        if len(value) >= 8:
+            text = text.replace(value, REDACTED).replace(
+                quote(value, safe=""), REDACTED
+            )
+    return text
+
+
+def _children() -> dict[int, list[int]]:
+    """Parent pid -> child pids, read from /proc (Linux). Empty elsewhere."""
+    kids: dict[int, list[int]] = {}
+    for name in os.listdir("/proc") if os.path.isdir("/proc") else ():
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat") as stat:
+                ppid = int(stat.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        kids.setdefault(ppid, []).append(int(name))
+    return kids
+
+
+def _tree(roots) -> list[int]:
+    kids, out, todo = _children(), [], list(roots)
+    while todo:
+        pid = todo.pop()
+        out.append(pid)
+        todo += kids.get(pid, [])
+    return out
 
 
 def cookie_record(c: dict) -> dict:
@@ -167,24 +237,32 @@ class Collector:
         self.out.mkdir(parents=True, exist_ok=True)
         self.evidence = Evidence(self.out, limits)
         self.actions, self.visits, self.loads = [], [], []
-        self.robots: dict[str, dict] = {}  # origin -> {"status", "parser"}
+        self.robots: dict[str, dict] = {}  # origin -> {"status", "rules"}
         self.status, self.detail = "ok", ""
         self.stopped = False
         self.rendered = 0  # pages actually shown (not redirects, not refused downloads)
         self.clicks = 0
         self.robots_files: dict[str, str] = {}
+        self.watchdog = None
+        self.reserved = 0  # page loads held back for a later step; only ever tightens
+        self.blocks: dict = {}  # facts blocks other collectors add before finish()
 
     # --- lifecycle ---
 
     def __enter__(self):
         self.started = self.clock()
         self.started_at = datetime.now(UTC)
+        before = set(_children().get(os.getpid(), []))
         self._pw = sync_playwright().start()
-        self.browser = self._pw.chromium.launch(
-            proxy=self.proxy,
-            # A smaller JS heap makes a memory-eating page crash fast (SEC-BRW-04).
-            args=["--js-flags=--max-old-space-size=512"],
-        )
+        # The Playwright driver we just started; the browser runs under it.
+        self._driver = set(_children().get(os.getpid(), [])) - before
+        # The hard stop: a page can hang page.title() or page.content() for ever, so a
+        # timer kills the browser at the site deadline whatever the main thread is doing.
+        # ponytail: one scan per process; two collectors in one process would race here.
+        self.watchdog = threading.Timer(self.limits.site_s, self._kill)
+        self.watchdog.daemon = True
+        self.watchdog.start()
+        self.browser = self._pw.chromium.launch(proxy=self.proxy, args=BROWSER_ARGS)
         probe = self.browser.new_page()  # about:blank, makes no request
         self.user_agent = f"{probe.evaluate('navigator.userAgent')} {UA_SUFFIX}"
         probe.close()
@@ -196,12 +274,26 @@ class Collector:
         return self
 
     def __exit__(self, *exc):
+        if self.watchdog:
+            self.watchdog.cancel()
         for visit in self.visits:
             visit.close()
-        self.api.dispose()
-        self.browser.close()
+        for close in (self.api.dispose, self.browser.close):
+            try:
+                close()
+            except PlaywrightError:
+                pass  # the watchdog already killed the browser
         self._pw.stop()
         self.finish()
+
+    def _kill(self):
+        """Watchdog thread: end the scan and kill the driver and browser processes."""
+        self.end("failed: time", "the watchdog closed the browser at the site deadline")
+        for pid in _tree(self._driver):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
 
     def log(self, action, url=None, reason=None, **extra):
         entry = {
@@ -212,12 +304,17 @@ class Collector:
         if url is not None:
             entry["url"] = scrub_url(url, self.limits.max_url_chars)
         if reason:
-            entry["reason"] = reason
-        self.actions.append(entry | extra)
+            entry["reason"] = scrub_text(reason)
+        if len(self.actions) < self.limits.max_log_entries:
+            self.actions.append(entry | extra)
+        elif self.actions[-1]["action"] != "log truncated":
+            self.actions.append(
+                {"t": entry["t"], "at": entry["at"], "action": "log truncated"}
+            )
 
     def end(self, status, detail=""):
         if not self.stopped:
-            self.status, self.detail, self.stopped = status, detail, True
+            self.status, self.detail, self.stopped = status, scrub_text(detail), True
             self.log("stop", reason=f"{status} {detail}".strip())
 
     def remaining(self) -> float:
@@ -229,35 +326,37 @@ class Collector:
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
         if origin not in self.robots:
+            if len(self.robots) >= self.limits.max_pages:
+                raise Refused("robots.txt fetch limit reached")
             self.robots[origin] = self._fetch_robots(origin)
-        entry = self.robots[origin]
-        parser = entry["parser"]
-        return parser is not None and parser.can_fetch(TOKEN, url)
+        rules = self.robots[origin]["rules"]
+        path = parts.path + (f"?{parts.query}" if parts.query else "")
+        return rules is not None and rules.allows(TOKEN, path or "/")
 
     def _fetch_robots(self, origin) -> dict:
         """RFC 9309: 4xx = no rules; 5xx or unreachable = everything disallowed."""
-        url = f"{origin}/robots.txt"
+        url, cap = f"{origin}/robots.txt", 512_000  # RFC 9309 asks for at least 500 KiB
+        body = ""
         try:
             reply = self.api.get(url, max_redirects=5, timeout=10_000)
-            status = reply.status
-            body = (
-                reply.body()[:512_000].decode("utf-8", "replace")
-                if status < 300
-                else ""
-            )
+            status, reason = reply.status, f"status {reply.status}"
+            if status < 300:
+                size = int(reply.headers.get("content-length") or 0)
+                # ponytail: Playwright buffers the whole reply before we see it; the
+                # content-length check spares our memory, the egress proxy (2.6) caps the rest.
+                data = b"" if size > self.limits.max_file_bytes else reply.body()
+                body = data[:cap].decode("utf-8", "replace")
+            reply.dispose()
         except PlaywrightError as error:
-            status, body = None, str(error).splitlines()[0][:200]
-        parser = RobotFileParser()
-        if status is not None and status < 300:
-            parser.parse(body.splitlines())
-        elif status is not None and status < 500:
-            parser.parse([])  # 4xx: no robots.txt, nothing is disallowed
+            status, reason = None, str(error).splitlines()[0]
+        if status is not None and status < 500:
+            rules = Robots(body)  # 4xx: no robots.txt, so nothing is disallowed
         else:
-            parser = None  # 5xx or unreachable: assume complete disallow
-        self.log("robots", url, reason=f"status {status}" if status else body)
+            rules = None  # 5xx or unreachable: assume complete disallow
+        self.log("robots", url, reason=reason)
         if status is not None and status < 300:
             self.robots_files[origin] = self.evidence.put(body.encode(), "txt")
-        return {"status": status, "parser": parser}
+        return {"status": status, "rules": rules}
 
     def admit(self, url):
         """Raise ``Refused`` or ``Stop`` unless a page load of ``url`` may happen now."""
@@ -271,6 +370,14 @@ class Collector:
             raise Stop("denied", "the domain asked not to be scanned")
         if self.remaining() <= 0:
             raise Stop("failed: time", f"{self.limits.site_s:.0f} s limit")
+        # Budget and gap come before robots.txt, so robots fetches are bounded too.
+        if len(self.loads) >= self.limits.max_pages - self.reserved:
+            held = f" ({self.reserved} held back)" if self.reserved else ""
+            raise Refused(f"page limit of {self.limits.max_pages} reached{held}")
+        if self.loads:
+            wait = self.loads[-1] + self.limits.min_gap_s - self.clock()
+            if wait > 0:
+                self.sleep(wait)
         if not self.robots_allows(url):
             if (
                 not self.rendered
@@ -279,12 +386,6 @@ class Collector:
                     "robots", "robots.txt disallows this page or could not be read"
                 )
             raise Refused("robots.txt disallows this page")
-        if len(self.loads) >= self.limits.max_pages:
-            raise Refused(f"page limit of {self.limits.max_pages} reached")
-        if self.loads:
-            wait = self.loads[-1] + self.limits.min_gap_s - self.clock()
-            if wait > 0:
-                self.sleep(wait)
         if self.remaining() <= 0:
             raise Stop("failed: time", f"{self.limits.site_s:.0f} s limit")
         self.loads.append(self.clock())
@@ -292,14 +393,17 @@ class Collector:
 
     # --- visits ---
 
-    def visit(self, url, label="no-action") -> "Visit | None":
-        """A fresh browser context, then a load of ``url``. None if the scan has ended."""
+    def visit(self, url, label="no-action", follow=True) -> "Visit | None":
+        """A fresh browser context, then a load of ``url``. None if the scan has ended.
+
+        ``follow=False`` stops at the first reply: a redirect is recorded, not followed.
+        """
         if self.stopped:
             self.log("refused", url, reason=f"scan already ended: {self.status}")
             return None
         visit = Visit(self, label, len(self.visits) + 1)
         self.visits.append(visit)
-        if visit.goto(url):
+        if visit.goto(url, follow):
             visit.snapshot("loaded")
         return visit
 
@@ -328,14 +432,13 @@ class Collector:
         )
         dump("runtime.json", runtime)
         dump("actions.json", self.actions)
-        facts = Facts(target=runtime["target"], scan_date=date.today())
+        facts = Facts(target=runtime["target"], scan_date=date.today(), **self.blocks)
         if first is not None and self.status == "ok":
             evidence = [EvidenceRef(file="runtime.json")]
             if shot := first.snapshots[0].get("screenshot"):
                 evidence.append(EvidenceRef(file=shot))
-            # Which third parties are trackers is task 1.4's call; until it classifies the
-            # hosts in runtime.json these stay None ("could not tell"), never a guess.
-            facts.runtime = RuntimeFacts(evidence=evidence)
+            host = urlsplit(self.target).hostname or ""
+            facts.runtime = runtime_facts(first.record(), host, evidence)
         (self.out / "facts.json").write_text(facts.model_dump_json(indent=1), "utf-8")
 
 
@@ -352,6 +455,7 @@ class Visit:
             [],
         )
         self.action_id = None  # set by click_consent; requests after it are "after"
+        self.frames = 0  # iframe documents loaded in this visit
         self.closed, self._redirect, self._loaded, self._status = (
             False,
             None,
@@ -370,6 +474,7 @@ class Visit:
             locale="en-IN",
             timezone_id="Asia/Kolkata",
         )
+        self.context.add_init_script(NO_SPECULATION)
         self.context.route("**/*", self._gate)
         self.page = self.context.new_page()
         self.context.on("page", self._popup)
@@ -381,7 +486,10 @@ class Visit:
     # --- browser events ---
 
     def _gate(self, route, request):
-        """Every main-frame navigation of this visit's page passes here first."""
+        """Every request of this visit passes here; page loads get the full rules."""
+        if "prefetch" in request.headers.get("sec-purpose", "").lower():
+            route.abort("blockedbyclient")  # we load only what a visitor is shown
+            return
         if not request.is_navigation_request():
             route.continue_()  # sub-resources are part of the page
             return
@@ -390,7 +498,7 @@ class Visit:
         except PlaywrightError:  # a popup's first request comes before its frame exists
             frame = None
         if frame is not None and frame.parent_frame is not None:
-            route.continue_()  # iframes are part of the page
+            self._subframe(route, request)
             return
         if frame is None or frame.page is not self.page:
             self.event("popup refused", request.url)
@@ -415,8 +523,16 @@ class Visit:
         try:
             reply = route.fetch(max_redirects=0, timeout=self._timeout_ms())
         except PlaywrightError as error:
-            self.notes.append(f"fetch failed: {str(error).splitlines()[0][:200]}")
+            self.note(f"fetch failed: {str(error).splitlines()[0]}")
             route.abort("failed")
+            return
+        cap = self.c.limits.max_file_bytes
+        size = int(reply.headers.get("content-length") or 0)
+        # ponytail: a chunked reply is already buffered by Playwright when we measure it;
+        # the egress proxy (2.6) caps those. A declared size is refused without reading.
+        if size > cap or (not size and len(reply.body()) > cap):
+            self.event("document refused", request.url, f"over {cap} bytes")
+            route.fulfill(status=204, body=b"")
             return
         headers = reply.headers
         hop = {
@@ -443,13 +559,31 @@ class Visit:
             return
         self._loaded, self._status = True, reply.status
         self.c.rendered += 1
+        body = reply.body()
+        if SPECULATION_TAG.search(body) or "speculation-rules" in headers:
+            body = SPECULATION_TAG.sub(rb"\1text/x-dpdp-lens-off", body)
+            kept = {k: v for k, v in headers.items() if k != "speculation-rules"}
+            route.fulfill(status=reply.status, headers=kept, body=body)
+            return
         route.fulfill(response=reply)
+
+    def _subframe(self, route, request):
+        """An iframe document is part of the page that embeds it, like an image, but:
+        GET only (a form aimed at a frame is never sent) and at most
+        ``max_frames_per_visit`` per visit, so a page cannot reload frames for ever."""
+        if request.method != "GET":
+            self.event("frame refused", request.url, f"{request.method} is never sent")
+            route.abort("blockedbyclient")
+        elif self.frames >= self.c.limits.max_frames_per_visit:
+            self.note(f"frames refused after {self.c.limits.max_frames_per_visit}")
+            route.abort("blockedbyclient")
+        else:
+            self.frames += 1
+            route.continue_()
 
     def _request(self, request):
         if len(self.requests) >= self.c.limits.max_requests_per_visit:
-            note = f"requests truncated at {self.c.limits.max_requests_per_visit}"
-            if note not in self.notes:
-                self.notes.append(note)
+            self.note(f"requests truncated at {self.c.limits.max_requests_per_visit}")
             return
         host = urlsplit(request.url).hostname or ""
         first = site_of(host) == site_of(urlsplit(self.c.target).hostname or "")
@@ -480,10 +614,21 @@ class Visit:
         self.c.end("failed: resource", "the page crashed the browser tab")
 
     def event(self, kind, url=None, reason=None):
-        self.events.append(
-            {"event": kind, "url": scrub_url(url) if url else None, "reason": reason}
-        )
+        reason = scrub_text(reason) if reason else None
+        if len(self.events) < self.c.limits.max_log_entries:
+            self.events.append(
+                {
+                    "event": kind,
+                    "url": scrub_url(url) if url else None,
+                    "reason": reason,
+                }
+            )
         self.c.log(kind, url, reason=reason, visit=self.id)
+
+    def note(self, text):
+        text = scrub_text(text, 300)
+        if text not in self.notes and len(self.notes) < 100:
+            self.notes.append(text)
 
     def _timeout_ms(self) -> float:
         left = min(self.c.limits.page_timeout_s, self.c.remaining())
@@ -491,7 +636,7 @@ class Visit:
 
     # --- what the caller may do ---
 
-    def goto(self, url) -> bool:
+    def goto(self, url, follow=True) -> bool:
         """Load ``url`` through the gate, one counted hop per redirect. True if a page showed."""
         self._loaded = False
         for _ in range(self.c.limits.max_redirects + 1):
@@ -500,7 +645,7 @@ class Visit:
                 self.page.goto(url, wait_until="load", timeout=self._timeout_ms())
             except PlaywrightError as error:
                 self._navigation_error(error)
-            if self._redirect is None or self.c.stopped:
+            if self._redirect is None or self.c.stopped or not follow:
                 break
             url = self._redirect
         else:
@@ -518,7 +663,7 @@ class Visit:
                 "networkidle", timeout=self.c.limits.settle_s * 1000
             )
         except PlaywrightError:
-            self.notes.append(
+            self.note(
                 f"network never went idle; cut off after {self.c.limits.settle_s:g} s"
             )
         if self.crashed:
@@ -527,17 +672,17 @@ class Visit:
         return True
 
     def _navigation_error(self, error):
-        message = str(error).splitlines()[0][:200]
+        message = scrub_text(str(error).splitlines()[0], 200)
         if self.crashed or "crash" in message.lower():
             self._crashed()
         elif "ERR_BLOCKED_BY_CLIENT" in message or "ERR_ABORTED" in message:
             pass  # refused or cancelled by us; already logged
         elif "Timeout" in message:
-            self.notes.append(f"load timed out: {message}")
-        elif not self.hops:
+            self.note(f"load timed out: {message}")
+        elif not self.hops and not self.c.rendered:  # the site never showed a page
             self.c.end("failed: error", message)
         else:
-            self.notes.append(f"navigation error: {message}")
+            self.note(f"navigation error: {message}")
         if self.c.remaining() <= 0:
             self.c.end("failed: time", f"{self.c.limits.site_s:.0f} s limit")
 
@@ -563,32 +708,51 @@ class Visit:
         self.c.log("follow link", href, visit=self.id)
         return self.goto(href.split("#")[0])
 
-    def click_consent(self, locator) -> bool:
-        """Click a consent-banner button. Anything that is not one is refused, not clicked."""
+    def click_consent(self, locator, banner=None) -> bool:
+        """Click a consent-banner button. Anything that is not one is refused, not clicked.
+
+        ``banner`` is the banner container the button must sit in (a Locator, an
+        ElementHandle or a CSS selector), as found by the consent module (1.5).
+        """
+        if isinstance(banner, str):
+            banner = self.page.locator(banner).first
+        if banner is not None and not hasattr(banner, "as_element"):
+            banner = banner.element_handle(timeout=5000)  # a Locator
         info = locator.evaluate(
-            """e => ({tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || '',
-                      type: (e.getAttribute('type') || '').toLowerCase(),
-                      inForm: !!e.closest('form'), href: e.getAttribute('href'),
+            """(e, b) => ({tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || '',
+                      type: (typeof e.type === 'string' ? e.type : '').toLowerCase(),
+                      form: !!e.form, href: e.getAttribute('href'),
+                      inBanner: !!b && b !== e && b.contains(e),
+                      bannerTag: b ? b.tagName.toLowerCase() : '',
                       text: (e.innerText || e.value || e.getAttribute('aria-label') || '')
                               .trim().slice(0, 80)})""",
+            banner,
             timeout=5000,
         )
-        problem = None
         buttonish = (
             info["tag"] in ("button", "a")
             or info["role"] == "button"
             or (info["tag"] == "input" and info["type"] in ("button", "submit"))
         )
-        if not buttonish:
+        problem = None
+        if banner is None:
+            problem = "no banner container given"
+        elif info["bannerTag"] in ("body", "html"):
+            problem = "the banner container is the whole page"
+        elif not info["inBanner"]:
+            problem = "the element is not inside the banner"
+        elif not buttonish:
             problem = f"<{info['tag']}> is not a button"
-        elif info["inForm"] and info["type"] in ("", "submit"):
-            problem = "a submit control inside a form"
+        elif info["form"] and info["type"] in ("submit", "reset", "image"):
+            problem = "it would submit or reset a form"
         elif (
             info["tag"] == "a"
             and info["href"]
             and not info["href"].startswith(("#", "javascript:"))
         ):
             problem = "a link that leaves the page; use follow_link"
+        elif DANGER_WORDS.search(info["text"]):
+            problem = f"text {info['text']!r} is not only consent wording"
         elif not CONSENT_WORDS.search(info["text"]):
             problem = f"text {info['text']!r} is not consent wording"
         if problem:
@@ -615,7 +779,17 @@ class Visit:
             self.page.wait_for_timeout(quiet_s * 1000)
             waited += quiet_s
         if count != len(self.requests):
-            self.notes.append("network never went idle after the click")
+            self.note("network never went idle after the click")
+
+    def read(self, script):
+        """Run one of our own read-only DOM scripts. None if the page could not be read."""
+        if self.closed:
+            return None
+        try:
+            return self.page.evaluate(script)
+        except PlaywrightError as error:
+            self.note(f"page not read: {str(error).splitlines()[0][:200]}")
+            return None
 
     def snapshot(self, label):
         """Save what the page looks like now: screenshot, HTML, text and cookie flags."""
@@ -625,17 +799,18 @@ class Visit:
         try:
             shot["url"] = scrub_url(self.page.url, self.c.limits.max_url_chars)
             shot["title"] = self.page.title()[:300]
-            shot["cookies"] = [cookie_record(c) for c in self.context.cookies()]
+            cookies = self.context.cookies()
+            shot["cookies"] = [cookie_record(c) for c in cookies]
+            text_cap = self.c.limits.max_text_chars
             files = (
                 ("screenshot", lambda: self.page.screenshot(timeout=10_000), "png"),
-                ("html", lambda: self.page.content().encode(), "html"),
+                ("html", lambda: redact(self.page.content(), cookies).encode(), "html"),
                 (
                     "text",
-                    lambda: (
-                        self.page.locator("body")
-                        .inner_text(timeout=5000)[: self.c.limits.max_text_chars]
-                        .encode()
-                    ),
+                    lambda: redact(
+                        self.page.locator("body").inner_text(timeout=5000)[:text_cap],
+                        cookies,
+                    ).encode(),
                     "txt",
                 ),
             )
@@ -644,11 +819,13 @@ class Visit:
                     shot[key] = self.c.evidence.put(make(), ext)
                 except (PlaywrightError, Refused) as error:
                     shot[key] = None
-                    shot["notes"].append(f"{key}: {str(error).splitlines()[0][:200]}")
+                    shot["notes"].append(
+                        scrub_text(f"{key}: {str(error).splitlines()[0]}")
+                    )
         except Stop as stop:
             self.c.end(stop.status, stop.detail)
         except PlaywrightError as error:
-            shot["notes"].append(str(error).splitlines()[0][:200])
+            shot["notes"].append(scrub_text(str(error).splitlines()[0]))
             if self.crashed:
                 self.close()
         self.snapshots.append(shot)
