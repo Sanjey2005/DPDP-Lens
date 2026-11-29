@@ -69,6 +69,7 @@ class Hit:
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
     tunnel_host = None  # set once a CONNECT tunnel is open
+    tunnel_scheme = "https"
 
     def log_message(self, *args):
         pass
@@ -79,17 +80,24 @@ class Handler(BaseHTTPRequestHandler):
             self.connection.close()
 
     def do_CONNECT(self):
-        host = self.path.rsplit(":", 1)[0]
+        host, port = self.path.rsplit(":", 1)
         web = self.server.web
+        plain = port == "80"  # Playwright's own HTTP client tunnels http:// too
         known = host in web.tracker_hosts or (
-            host in web.site_hosts and web.site_hosts[host][1].get("https", True)
+            host in web.site_hosts
+            and (plain or web.site_hosts[host][1].get("https", True))
         )
         if not known:
             self.send_error(502, "no such fake host")
             return
         self.send_response(200, "Connection established")
         self.end_headers()
-        self.connection = tls_context().wrap_socket(self.connection, server_side=True)
+        if plain:
+            self.tunnel_scheme = "http"
+        else:
+            self.connection = tls_context().wrap_socket(
+                self.connection, server_side=True
+            )
         self.rfile = self.connection.makefile("rb")
         self.wfile = self.connection.makefile("wb", buffering=0)
         self.tunnel_host = host
@@ -97,7 +105,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def serve(self):
         if self.tunnel_host:
-            scheme, host, path = "https", self.tunnel_host, urlsplit(self.path).path
+            scheme, host, path = (
+                self.tunnel_scheme,
+                self.tunnel_host,
+                urlsplit(self.path).path,
+            )
         else:
             url = urlsplit(self.path)
             scheme, host, path = url.scheme, url.hostname, url.path or "/"
