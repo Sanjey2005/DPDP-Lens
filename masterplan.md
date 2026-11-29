@@ -20,8 +20,9 @@ Updated Sun 29 Nov 2026, evening. The orchestrator chat keeps this block current
 - **Done Sun 29 Nov (later):** 0.5 catalogue v0.1 (`docs/obligations.md`). Merged, waiting only for your check at Checkpoint 1: 1.2 fake sites, 1.7 policy patterns (real policies in git-ignored `data/policies/`). 1.11 report page merged; its final check waits for 1.10.
 - **Checkpoint 1 items and decisions made on your behalf:** `docs/checkpoints.md`.
 - **Merged, waiting for your check:** 1.8 codebook (31 choices listed at its end).
-- **Merged, waiting for your look:** 1.3 runtime collector. Smoke evidence for your 4 sites is in `evidence/smoke/s1`–`s4` (git-ignored); s1 was blocked with a 403, recorded, not retried. A security review of the collector is running.
-- **Running:** 1.4, 1.5, 1.6. Next: 1.9 after them, then 1.10, then finish 1.11.
+- **Merged, waiting for your look:** 1.3 runtime collector. Smoke evidence for your 4 sites is in `evidence/smoke/s1`–`s4` (git-ignored); s1 was blocked with a 403, recorded, not retried. An independent security review found 9 gaps; all fixed with tests and merged.
+- **Done:** 1.4 trackers (Disconnect list, CC BY-NC-SA 4.0; Public Suffix List), 1.6 pages/forms/transport.
+- **Running:** 1.5 (integrating with main). Next: 1.9, then 1.10, then finish 1.11.
 - **Owner answers (Sun 29 Nov):** smoke-test sites for 1.3 and Checkpoint 1: india.gov.in, flipkart.com, thehindu.com, plus stotradhwani.com (the owner's own site). Real policies for 1.7: those four plus practo.com and byjus.com, policy page only, kept out of git, tests using them skip in CI. Sectors: e-commerce, banking/fintech, insurance, health, edtech, travel, news/media, telecom, food delivery, government services.
 - **Waiting on you:** 0.6; the "You" checks of 0.7, 1.2, 1.7, 1.8 (saved for Checkpoint 1); a Groq key by Sun 6 Dec (3.6).
 - **GitHub:** holds the first commit only. You push at checkpoints. CI has not run there yet.
@@ -323,13 +324,13 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [ ] **1.3 Runtime collector** · Claude (opus · high) · needs 1.2
   A Playwright collector: fresh browser profile per visit; records requests, cookie names and flags, a screenshot; enforces rule 8.2. Command: `dpdp collect <url>`.
   **Done when:** tests pass on every fake site; a robots.txt "disallow" and the page limit are each obeyed in a test; you run it on 3 real sites and the evidence folder looks right.
-- [ ] **1.4 Tracker identification** · Claude (sonnet · high) · needs 1.3
+- [x] **1.4 Tracker identification** · Claude (sonnet · high) · needs 1.3
   A pinned copy of an open tracker list plus `data/trackers_india.yaml` for Indian services the list misses. Classifies third-party requests by owner and category.
   **Done when:** tests pass on 30 known domains; an unknown third party is reported as "unclassified", never as a tracker.
 - [ ] **1.5 Consent flow** · Claude (opus · high) · needs 1.3
   Banner detection (known banner products plus a general heuristic) and the three-visit method: no action, reject, accept. Produces the facts for C1–C4, with a screenshot of the banner.
   **Done when:** all fake-site consent cases pass, including "reject ignored" and "no banner".
-- [ ] **1.6 Page discovery, forms, transport signals** · Claude (sonnet · high) · needs 1.3
+- [x] **1.6 Page discovery, forms, transport signals** · Claude (sonnet · high) · needs 1.3
   Finds the privacy policy, sign-up, login and contact pages, and saves the policy page text. Inspects forms without touching them: which personal-data fields, pre-ticked boxes, a notice or policy link nearby. HTTPS, HSTS and cookie flags.
   **Done when:** fake-site tests pass for N1, N7, N8, C5, C6, S1.
 - [ ] **1.7 Policy text analysis, patterns mode** · Claude (opus · high) · needs 1.1
