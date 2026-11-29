@@ -1,0 +1,123 @@
+{% extends "base.html.j2" %}
+{% block title %}Dashboard{% endblock %}
+{% block heading %}DPDP readiness of the study sites{% endblock %}
+{% block main %}
+{%- if not d.shown %}
+<p class="suppressed">The study has fewer than {{ d.min_group }} finished sites, so no figure is shown yet.</p>
+{%- endif %}
+
+<section id="readiness">
+  <h2>Readiness score</h2>
+  <p class="hint">Score: the weighted share of a site's scored checks that apply, could be decided and pass. Weights are published in the rule set.</p>
+  {%- if d.histogram %}
+  <p>{{ d.sites }} sites; median score {{ pct(d.median) }}; {{ d.no_score }} with no score (no scored check could be decided).</p>
+  {%- if charts.scores %}<div class="chart"><canvas aria-hidden="true" data-chart='{{ charts.scores | tojson }}'></canvas></div>{% endif %}
+  <table>
+    <thead><tr><th scope="col">Score</th><th scope="col">Sites</th></tr></thead>
+    <tbody>
+    {%- for b in d.histogram %}<tr><td>{{ b.label }}</td><td>{{ b.n }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {%- else %}
+  <p>{{ hidden() }}</p>
+  {%- endif %}
+</section>
+
+<section id="gaps">
+  <h2>Most common gaps</h2>
+  <p class="hint">Share of the sites where the check could be decided that fail it, with its {{ d.level }}% Wilson interval. A class B gap reads "likely gap, check by hand".</p>
+  {%- if d.gaps %}
+  {%- if charts.gaps %}<div class="chart"><canvas aria-hidden="true" data-chart='{{ charts.gaps | tojson }}'></canvas></div>{% endif %}
+  <ol>
+  {%- for c in d.gaps %}
+    <li><strong>{{ c.id }}</strong> {{ c.title }}: {{ gap(c.gap) }}, read as {{ reads(c) }}.</li>
+  {%- endfor %}
+  </ol>
+  {%- else %}
+  <p>{{ hidden() }}</p>
+  {%- endif %}
+</section>
+
+<section id="checks">
+  <h2>Rate per check, beside how far to trust it</h2>
+  <p class="hint">Precision and recall are measured on the blind test set (task 4.1). Until then they read "not measured yet", and the rates cannot be trusted further than the rule's own design.</p>
+  {%- if d.eval %}<p class="hint">Precision and recall from the {{ d.eval.label_set }} set{% if d.eval.pipeline_version %}, pipeline {{ d.eval.pipeline_version }}{% endif %}.</p>{% endif %}
+  <div class="scroll">
+  <table>
+    <thead><tr>
+      <th scope="col">Check</th><th scope="col">Basis</th><th scope="col">Class</th><th scope="col">A fail reads as</th>
+      <th scope="col">Gap rate ({{ d.level }}% interval)</th><th scope="col">Precision</th><th scope="col">Recall</th>
+      <th scope="col">Not applicable</th><th scope="col">Cannot determine</th>
+    </tr></thead>
+    <tbody>
+    {%- for c in d.checks %}
+      <tr id="check-{{ c.id }}">
+        <th scope="row">{{ c.id }} <span class="title">{{ c.title }}</span>{% if not c.scored %} <span class="tag">indicator, not scored</span>{% endif %}</th>
+        <td>{{ c.basis }}</td>
+        <td>{{ c.class }}</td>
+        <td>{{ reads(c) }}</td>
+        <td>{{ gap(c.gap) }}</td>
+        {%- for m in ("precision", "recall") %}
+        <td>{% if c.acc is not none and c.acc[m] is not none %}{{ "%.2f" | format(c.acc[m]) }}
+          {%- if c.acc[m ~ "_ci"] %} <span class="ci">({{ "%.2f" | format(c.acc[m ~ "_ci"][0]) }}–{{ "%.2f" | format(c.acc[m ~ "_ci"][1]) }})</span>{% endif %}
+          {%- if c.acc.n is not none %} <span class="n">n {{ c.acc.n }}</span>{% endif %}
+          {%- else %}<span class="unmeasured">not measured yet</span>{% endif %}</td>
+        {%- endfor %}
+        <td>{{ c.na if c.na is not none else "" }}</td>
+        <td>{{ c.cd if c.cd is not none else "" }}</td>
+      </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="contradictions">
+  <h2>Policy versus practice</h2>
+  <p class="hint">X1: the notice says no tracking or no sharing while trackers (or advertising trackers) load. X2: a consent form asks for data the notice does not list. Both are indicators, read as "likely gap, check by hand".</p>
+  <ul>
+  {%- for c in d.contradictions %}
+    <li><strong>{{ c.id }}</strong> {{ c.title }}: {{ gap(c.gap) }}
+      {%- if c.na is not none %}; not applicable {{ c.na }}, cannot determine {{ c.cd }}{% endif %}.</li>
+  {%- else %}
+    <li>No contradiction check in the study data.</li>
+  {%- endfor %}
+  </ul>
+</section>
+
+<section id="sectors">
+  <h2>Sectors</h2>
+  <p class="hint">Gap rates per check within each sector, with {{ d.level }}% Wilson intervals. Sector groups are small, so only large differences are real. Groups of fewer than {{ d.min_group }} sites are not shown.</p>
+  {%- if charts.sectors %}<div class="chart"><canvas aria-hidden="true" data-chart='{{ charts.sectors | tojson }}'></canvas></div>{% endif %}
+  <table>
+    <thead><tr><th scope="col">Sector</th><th scope="col">Sites</th><th scope="col">Median score</th></tr></thead>
+    <tbody>
+    {%- for s in d.sectors %}
+      <tr><th scope="row"><a href="#sector-{{ s.name | replace(' ', '-') }}">{{ s.name }}</a></th>
+      {%- if s.sites is none %}<td colspan="2">{{ hidden() }}</td>
+      {%- else %}<td>{{ s.sites }}</td><td>{{ pct(s.median) if s.median is not none else hidden() }}</td>{% endif %}</tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- for s in d.sectors %}
+  <section id="sector-{{ s.name | replace(' ', '-') }}" class="sector">
+    <h3>{{ s.name }}</h3>
+    {%- if s.sites is none %}
+    <p>{{ hidden() }}</p>
+    {%- else %}
+    <details>
+      <summary>{{ s.sites }} sites: gap rate per check</summary>
+      <div class="scroll">
+      <table>
+        <thead><tr><th scope="col">Check</th><th scope="col">A fail reads as</th><th scope="col">Gap rate ({{ d.level }}% interval)</th></tr></thead>
+        <tbody>
+        {%- for c in s.checks %}<tr><th scope="row">{{ c.id }} <span class="title">{{ c.title }}</span></th><td>{{ reads(c) }}</td><td>{{ gap(c.gap) }}</td></tr>{% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </details>
+    {%- endif %}
+  </section>
+  {%- endfor %}
+</section>
+{% endblock %}
