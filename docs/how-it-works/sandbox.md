@@ -1,0 +1,123 @@
+# Browser sandbox and egress proxy (task 2.5)
+
+Files: `compose.yaml` (services `browser` and `proxy`, the networks), `deploy/browser/seccomp.json`, `deploy/squid/squid.conf` (the whole proxy policy), `deploy/squid/local.conf` (empty), `open_browser` in `dpdp_lens/collect/collector.py`. Tests: `tests/test_sandbox.py`, with `tests/sandbox/compose.test.yaml`, `tests/sandbox/site/` and `deploy/squid/test-fake-web.conf`.
+
+## What it does
+
+The browser is the part of DPDP-Lens that runs code from strangers: every page it scans. So it runs in its own container that holds nothing of value and can reach nothing but one door out, an egress proxy (Squid). The proxy refuses any destination that is not a public website: private, loopback, link-local and cloud-metadata addresses, internal names, and every port except 80 and 443. The worker, which holds the database password, never runs a browser itself: it drives the one in the browser container over a WebSocket.
+
+```
+                      ┌────────────── backend (internal) ──────────────┐
+  host 127.0.0.1 ── api ── db ─────────────────────────────────── worker(s)
+       (default network)                                              │
+                                                                      │ ws://browser:3000
+                      ┌────────────── sandbox (internal) ─────────────┼──┐
+                      │   browser ◄───────────────────────────────────┘  │
+                      │      │  every request                            │
+                      │      ▼                                           │
+                      │   proxy :3128 ◄── worker's own fetches (robots)  │
+                      └──────┼───────────────────────────────────────────┘
+                             │ egress (normal bridge): the only route out
+                             ▼
+                        public websites
+```
+
+| Network | Members | Route out |
+|---|---|---|
+| `default` | db, api | yes (the published localhost ports need it) |
+| `backend` | db, migrate, worker | none (`internal: true`) |
+| `sandbox` | worker, browser, proxy | none (`internal: true`) |
+| `egress` | proxy | yes |
+
+The browser shares no network with db or api, so their names do not even resolve there and their addresses are unreachable. On an internal network there is no default route, so a direct connection to any outside address fails at once ("network unreachable"), TCP or UDP. Docker's release notes (25.0.5 and 26.0, the CVE-2024-29018 fix) say its DNS server no longer forwards queries from a container that is only on internal networks, so DNS should be no side door either (documented, not tested here: testing it would mean a real DNS query). The worker has no route out of its own: what it fetches itself, robots.txt, goes through the proxy too (`dpdp worker --proxy http://proxy:3128`).
+
+## The browser container
+
+| Setting | Why |
+|---|---|
+| `user: pwuser` | Not root. |
+| `read_only: true`, `tmpfs: /tmp` (1 GB) | Nothing a page does survives the container. Chromium's profiles and shared memory live in `/tmp` (Playwright starts Chromium with `--disable-dev-shm-usage`). |
+| `cap_drop: [ALL]`, `no-new-privileges` | No Linux capabilities, and no way to gain any (setuid programs do nothing). |
+| `seccomp=deploy/browser/seccomp.json` | See below. |
+| `mem_limit: 4g`, `cpus: 4`, `pids_limit: 2048` | A crypto-miner or a memory hog cannot starve the machine. Sized for 4 scans at once (`--max-clients 4`). |
+| no `environment`, no `volumes` | No secrets: not `.env`, not the database URL, not the Groq key, not `data/` or evidence. Only the image's own settings. |
+| no `ports` | Only the workers reach the browser server, over the internal network. |
+
+It runs the app image (`dpdp-lens:local`), because that image already has the Python Playwright package whose browser server must match the workers' client version exactly, and the browsers built for it. The image holds no private data (`.dockerignore`).
+
+**Chromium's own sandbox stays on.** Chromium isolates each page's renderer in Linux user namespaces of its own. Docker's default seccomp profile forbids making namespaces unless the container has `CAP_SYS_ADMIN`, so by default Playwright has to start Chromium with `--no-sandbox`. Playwright's Docker guide instead uses Docker's default profile plus `clone`, `setns` and `unshare`. `deploy/browser/seccomp.json` is that, written for a container with every capability dropped, plus `chroot` (Chromium chroots each sandboxed process into an empty folder; Docker's default allows `chroot` when the default capabilities are kept, and without capabilities the kernel still refuses it outside Chromium's own namespaces). Writing the profile out by hand was checked, not assumed: a probe called every x86_64 system call (about 380) in a container under Docker's built-in profile and again under ours, plus argument-specific cases (`socket` with `AF_VSOCK`, `personality`, `clone` and `unshare` with namespace flags). Apart from the four additions, every result matched, so the profile allows nothing else that Docker's default refuses and refuses nothing it allows. (A few calls, such as `setuid`, answer "not permitted" either way for a user without capabilities; they are in Docker's default list.) The arm64 lines (for an ARM cloud server) follow Docker's profile but were not run here. The test `test_remote_browser_loads_the_page_with_its_sandbox_and_no_webrtc` shows no Chromium process has `--no-sandbox` and some run in user namespaces of their own.
+
+**The browser server.** `playwright run-server` from the image's Playwright package starts a fresh Chromium for each connection and closes it when the connection ends, so every scan gets a new browser process and profile (T2). It runs with `--unsafe`, which lets the client choose launch arguments; without it Playwright drops them all, and with them Chromium's sandbox, the WebRTC policy and the memory cap. `--unsafe` also lets a client choose which program to start. That is acceptable here because the only clients that can reach port 3000 are on the `sandbox` network: the workers (trusted; they hold the database password anyway), the proxy, and the browser itself. A page cannot reach it: Playwright sends even loopback traffic through the proxy (`--proxy-bypass-list=<-loopback>`), and the proxy refuses `127.0.0.1`, the container's own private address and port 3000. A test fetches `http://127.0.0.1:3000/` from a page and fails.
+
+## The switch point: `open_browser`
+
+`open_browser(playwright, proxy)` is still the one place a browser starts.
+
+- `DPDP_BROWSER_WS` unset (your laptop, `dpdp audit`, the test suite): Chromium is launched locally, as before.
+- `DPDP_BROWSER_WS=ws://browser:3000/` (compose sets it for the workers): `chromium.connect` to the browser server, sending the launch options in the `x-playwright-launch-options` header: the same `BROWSER_ARGS`, `chromiumSandbox: true` and the proxy. A remote browser without a proxy can reach nothing, so `open_browser` refuses to start one (every scan would otherwise end as "robots"). `expose_network` is never passed: it would tunnel the browser's traffic through the worker, around the proxy.
+
+`BROWSER_ARGS`: the 512 MB JavaScript heap cap, `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` (WebRTC may not use UDP outside the proxy, so a page finds no candidate address) and `--disable-quic` (no HTTP/3 over UDP; everything goes to the proxy over TCP).
+
+Where each fetch happens:
+
+| Fetch | Runs in | Through |
+|---|---|---|
+| Page loads, sub-resources, iframes | Chromium, browser container | proxy (launch and context proxy) |
+| The gate's document fetch (`route.fetch`) | Playwright server, browser container | proxy (the context's) |
+| robots.txt (`APIRequestContext`) | Playwright driver, worker container | proxy (`--proxy`) |
+
+The responsible-scanning gate is unchanged: every limit is still applied in the worker before anything is fetched.
+
+## The proxy policy (`deploy/squid/squid.conf`)
+
+Rules are read in order; the first that matches decides:
+
+1. **Ports.** Anything but 80 and 443 is refused (`port`). `CONNECT` is allowed to both: Playwright's own HTTP client (the gate's fetch, robots.txt) tunnels plain `http://` with `CONNECT host:80` (checked in the pinned driver, and seen in the proxy log).
+2. **Internal names** (`internal_name`): `localhost`, `*.localhost`, `*.internal` (so `host.docker.internal`), `*.local`, `*.home.arpa`, and any name without a dot, which covers every compose service (`db`, `api`, `proxy`, ...). No reverse DNS lookups are made for these checks (`-n`).
+3. `local.conf`: empty in production. The tests mount `test-fake-web.conf` here, which allows their fake site's documentation range.
+4. **Non-public addresses** (`private_address`), checked on the address Squid will connect to, **after its own DNS lookup**, so a public-looking name that resolves to a private address is refused too (the test's `private.example.test`). IPv4: 0/8, 10/8, 100.64/10, 127/8, 169.254/16 (the cloud metadata service 169.254.169.254), 172.16/12, 192.0.0/24, the three documentation ranges, 192.168/16, 198.18/15, 224/4 and 240/4. IPv6: `::`, `::1`, fc00::/7, fe80::/10, 2001:db8::/32, ff00::/8. **IPv4-mapped IPv6** (`[::ffff:127.0.0.1]`) is not listed on purpose: Squid stores every IPv4 address in that form, so `::ffff:0:0/96` would match all of IPv4 (Squid warns that it covers 0.0.0.0/0). It turns a mapped address into the plain IPv4 one and refuses it by the IPv4 ranges; a test shows it.
+5. Allowed: clients from the compose networks. Anything else is refused (`client`).
+
+Other settings: no caching (each scan sees the live site, and scans share nothing), `forwarded_for delete` (sites never see our internal addresses), no version string on error pages, no ICMP pinger (it needs a capability). **Size cap:** `reply_body_max_size 50 MB`, in line with the 50 MB evidence cap. It holds for plain HTTP only: inside an HTTPS tunnel Squid sees no reply, so there the collector's own caps hold.
+
+The proxy container is locked down too: read-only, no capabilities, no new privileges, 512 MB, no published port (SEC-ABUSE-02).
+
+**Refusal log (for task 2.6).** Every request is one JSON line on the proxy's standard output (`docker compose logs proxy`). Query strings are dropped (Squid's `strip_query_terms`).
+
+```json
+{"time":"2026-11-29T16:49:08Z","client":"172.22.0.2","method":"GET","url":"http://169.254.169.254/latest/meta-data/","status":"403","result":"TCP_DENIED","server":"-","bytes":"1630","refused":"private_address"}
+```
+
+`refused` is `port`, `internal_name`, `private_address` or `client` for a refusal, `-` otherwise. For a tunnel, `url` is `host:port`. All values are strings.
+
+## Tests (`tests/test_sandbox.py`)
+
+The module starts compose.yaml plus `tests/sandbox/compose.test.yaml` as a throwaway project (`dpdp-sandbox-test-<pid>`, its own image tag, networks and volumes, all removed afterwards; no other container is touched, no host port is published). The only "internet" is a fake site (`shop.example.test`) on a /28 of 198.51.100.0/24, a documentation range that is never routed on the internet: public-looking, so the test configuration may allow it, and refused by the production policy. In the tests the proxy has no route anywhere else, so no test can reach a real website.
+
+| Test | Shows |
+|---|---|
+| `test_sec_brw_01_browser_container_is_locked_down` | From inside: not root, no capabilities, no new privileges, a seccomp filter, `/` and `/app` read-only, no secret in the environment, no `.env` or data file; from Docker: limits set, no mounts. |
+| `test_sec_brw_09_browser_has_no_route_but_the_proxy` | From inside the browser: direct TCP to the "public" site, UDP to it, TCP to the database and the API (by name and by address) all fail; the proxy connects. Its only network is the internal `sandbox`. |
+| `test_worker_reaches_the_database_but_not_the_internet` | The worker reaches db, but not the site directly. |
+| `test_a_public_page_loads_through_the_proxy` | From inside the browser, the site loads through the proxy. |
+| `test_proxy_refuses_internal_destinations_and_logs_why` | 127.0.0.1, 169.254.169.254, 10.0.0.1, `[::1]`, `[::ffff:127.0.0.1]`, a name resolving to a private address, `db`, `localhost`, `host.docker.internal`, ports 8080 and 8443 (tunnel): each 403, each with its JSON log line and reason. |
+| `test_proxy_and_browser_publish_no_port` | SEC-ABUSE-02. |
+| `test_remote_browser_loads_the_page_with_its_sandbox_and_no_webrtc` | Through the browser server and `open_browser`: the page loads; WebRTC finds no candidate; a page cannot reach the browser server; Chromium's sandbox is on. |
+| `test_end_to_end_a_worker_scans_through_the_remote_browser` | A queued job is scanned by the compose worker through the remote browser and ends `done`; both the browser's and the worker's fetches went through the proxy; no Chromium is left afterwards. |
+| `test_a_killed_scan_leaves_no_browser_behind` | Killing a scan's process group, as the worker does at the time limit or on cancel, also ends its Chromium in the browser container. |
+| three `test_open_browser_*` | The switch point, without Docker. |
+
+Run: `uv run pytest tests/test_sandbox.py` (about 40 s once the image layers are cached). Without Docker the module fails; `DPDP_SKIP_SANDBOX_TESTS=1` skips it on purpose. CI runs it as its own job.
+
+## How to explain it
+
+"The browser is the dangerous part, because it runs whatever the scanned website sends. So it lives in its own locked box: not root, nothing writable, no passwords, no route to our database. Its only way out is a proxy that checks where each request really goes, after looking up the name, and refuses anything that is not a public website: our own machine, the home network, the cloud's metadata service, our internal services. The worker that holds the database password never runs the browser; it drives it from outside. We test all of this from inside the box: the database, the API and the internet are all unreachable directly, and a normal page still loads through the proxy."
+
+## Limits and open points
+
+- **For 2.6:** the client address in the proxy log is the browser container (or a worker), shared by every scan, so a refusal cannot yet be tied to a scan. Per-scan proxy credentials (Squid logs the user name, `%un`) or the collector's own failed-request events would do it. URL checks at the API, redirect hops, encoded IP forms and DNS rebinding are 2.6's. Squid should make the access check and the connection from the same cached DNS answer; not tested here, and the rebinding test should confirm it.
+- HTTPS reply bodies are not capped by the proxy (see above).
+- The proxy allows any public address on 80 and 443, including the host's own public address if it has one: that reaches only what the host serves publicly anyway.
+- One browser container serves up to 4 scans at once; for more workers, `docker compose up --scale browser=N` (connections spread over the replicas by Docker's DNS).
+- A browser bug that escapes Chromium's sandbox runs as `pwuser` in a container with nothing in it, and could talk back to the worker's Playwright client (threat model, residual risks).
+- The proxy image is pinned by tag (`ubuntu/squid:7.2-26.04_stable`, Squid 7.7), not by digest.
