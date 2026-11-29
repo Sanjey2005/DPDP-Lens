@@ -37,3 +37,15 @@ From `docs/threat-model.md`: DNS-rebinding test server; sign-in throttling (2.3)
 - r4: no privacy policy found, so N1 fails and the policy checks are "cannot determine".
 
 ### Your notes on the real-site reports
+
+## Phase 2 (owner answers, Sun 29 Nov)
+
+Agreed by the owner at the start of Phase 2; workers follow these.
+- Docker images may be pulled: official `postgres:17-alpine`, a Squid image, the Playwright browser image.
+- Never touch the owner's other containers (`supabase_*`) or the system Postgres on 5432; tests start their own throwaway database.
+- Daily scan limit: 10 scans per user per day.
+- Failed sign-ins: after 5 failures in 15 minutes, each new attempt is slowed; after 10, that account or address is refused for 15 minutes.
+- Invite codes: created by the owner with `uv run dpdp invite create`; single use; expire after 14 days.
+- Evidence size cap: 50 MB per scan; over the cap the scan is stopped and marked failed with that reason.
+- Deny list `data/deny-list.txt` (git-ignored): one domain per line; a listed domain blocks its subdomains too; starts empty.
+- All Phase 2 tasks run on opus as marked, at most 4 workers at once; risky diffs get a second opus reader before merge.
