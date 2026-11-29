@@ -600,13 +600,22 @@ class Visit:
             "click", reason=info["text"], visit=self.id, action_id=self.action_id
         )
         locator.click(timeout=5000, no_wait_after=True)
-        try:
-            self.page.wait_for_load_state(
-                "networkidle", timeout=self.c.limits.settle_s * 1000
-            )
-        except PlaywrightError:
-            self.notes.append("network never went idle after the click")
+        self._settle()
         return True
+
+    def _settle(self, quiet_s=0.5):
+        """Wait until no request starts for ``quiet_s``, at most ``settle_s``.
+
+        Not ``wait_for_load_state("networkidle")``: that state fires once per page load,
+        so after a click it returns at once and the snapshot misses what the click set off.
+        """
+        count, waited = -1, 0.0
+        while count != len(self.requests) and waited < self.c.limits.settle_s:
+            count = len(self.requests)
+            self.page.wait_for_timeout(quiet_s * 1000)
+            waited += quiet_s
+        if count != len(self.requests):
+            self.notes.append("network never went idle after the click")
 
     def snapshot(self, label):
         """Save what the page looks like now: screenshot, HTML, text and cookie flags."""

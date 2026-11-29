@@ -13,7 +13,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-FACTS_SCHEMA_VERSION = "1.0"
+FACTS_SCHEMA_VERSION = (
+    "1.1"  # 1.1: consent reject layer, cookies after reject, withdrawal
+)
 
 
 class Source(StrEnum):
@@ -82,19 +84,34 @@ class RuntimeFacts(SourceFacts):
 
 
 class Banner(Fact):
-    vendor: str | None = None
+    vendor: str | None = None  # a known banner product (pinned Consent-O-Matic rules)
     has_accept: bool
     has_reject_first_layer: bool
     affirmative_action: (
         bool  # False for notice-only banners ("by continuing you agree")
     )
+    # Layer on which the reject visit found "reject": 1, 2 (after "manage choices"), or
+    # None when no reject was found or that visit could not run.
+    reject_layer: int | None = None
+
+
+class Withdrawal(Fact):
+    """The control that stays after accepting, used to change or withdraw the choice (C3)."""
+
+    text: str
+    in_page: bool  # False: a link to another page, which the collector did not follow
+    steps_to_withdraw: int | None = None  # clicks to reach "reject"; None = not counted
+    steps_to_accept: int | None = None  # clicks it took to accept, for comparison
 
 
 class ConsentFacts(SourceFacts):
     banner_found: bool | None = None
     banner: Banner | None = None
     trackers_after_reject: list[TrackerHit] | None = None
+    tracking_cookies_after_reject: list[Cookie] | None = None  # newly set after reject
     trackers_after_accept: list[TrackerHit] | None = None
+    withdrawal_found: bool | None = None
+    withdrawal: Withdrawal | None = None
 
 
 # --- page: site structure and forms ---
@@ -161,7 +178,7 @@ class ApkFacts(SourceFacts):
 
 
 class Facts(Strict):
-    schema_version: Literal["1.0"] = FACTS_SCHEMA_VERSION
+    schema_version: Literal["1.1"] = FACTS_SCHEMA_VERSION
     target: str
     scan_date: date
     runtime: RuntimeFacts | None = None
