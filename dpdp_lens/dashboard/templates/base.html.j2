@@ -1,0 +1,38 @@
+<!doctype html>
+{#- Autoescape is on; nothing here is marked safe. Every number comes from `build()`. -#}
+{%- macro pct(x) -%}{{ "%.0f" | format(x * 100) }}%{%- endmacro -%}
+{%- macro hidden() -%}<span class="suppressed">fewer than {{ d.min_group }} sites, not shown</span>{%- endmacro -%}
+{%- macro gap(r) -%}
+  {%- if r is none -%}{{ hidden() }}
+  {%- else -%}{{ pct(r.p) }} <span class="ci">({{ pct(r.lo) }}–{{ pct(r.hi) }})</span> <span class="n">{{ r.k }} of {{ r.n }}</span>
+  {%- endif -%}
+{%- endmacro -%}
+{%- macro reads(c) -%}{{ "gap" if c.class == "A" else "likely gap, check by hand" }}{%- endmacro -%}
+<html lang="en">
+<head>
+<meta http-equiv="Content-Security-Policy" content="{{ csp }}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{% block title %}{% endblock %} · DPDP-Lens study</title>
+<link rel="stylesheet" href="static/dashboard.css">
+<script src="static/chart.umd.min.js" defer></script>
+<script src="static/dashboard.js" defer></script>
+</head>
+<body>
+<header>
+  <nav><a href="index.html">Dashboard</a> · <a href="method.html">Method</a></nav>
+  <h1>{% block heading %}{% endblock %}</h1>
+  <p class="notice"><strong>Readiness, not violations.</strong> The main obligations of the DPDP Act 2023 and the DPDP Rules 2025 apply from about May 2027; these figures measure how ready sites are today.</p>
+  <p class="notice"><strong>Not legal advice.</strong> Every figure counts machine findings for a person to review. It does not certify or deny any site's compliance. No site is named.</p>
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+<footer>
+  <p>Study data{% if d.data_until %} up to {{ d.data_until }}{% endif %}.
+  Rule set {{ d.ruleset_versions | join(", ") or "none" }}; pipeline {{ d.pipeline_versions | join(", ") or "none" }}.</p>
+  <p>Built by DPDP-Lens from finished study scans only. Charts: Chart.js (MIT licence), served from this site.</p>
+</footer>
+</body>
+</html>

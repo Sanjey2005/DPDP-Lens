@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
 
-from dpdp_lens import __version__, db, denylist
+from dpdp_lens import __version__, dashboard, db, denylist
 from dpdp_lens.api.auth import User, csrf_protect, engine, log, log_refusal, router
 from dpdp_lens.collect import urlcheck
 
@@ -100,6 +100,7 @@ def create_app(
         evidence_root or os.environ.get("DPDP_EVIDENCE_ROOT") or "evidence"
     ).resolve()
     app.include_router(router)
+    dashboard.mount(app)  # public study pages: /dashboard/ (task 3.4)
 
     @app.post("/api/scans", status_code=201)
     def submit_scan(body: ScanRequest, request: Request, user: User):
@@ -275,20 +276,35 @@ def create_app(
 
     @app.get("/api/aggregates")
     def aggregates(request: Request, user: User):
-        """Verdict counts per check over finished study scans; never a private scan."""
+        """Verdict counts per check over finished study scans; never a private scan.
+
+        A check decided over fewer than MIN_GROUP scans is withheld and listed in
+        ``suppressed``; with fewer than MIN_GROUP study scans in all, nothing is shown.
+        """
         with engine(request).connect() as c:
             scans = c.execute(
                 text("SELECT count(DISTINCT scan_id) FROM study_verdicts")
             ).scalar()
             rows = c.execute(
                 text(
-                    "SELECT check_id, verdict, count(*) AS n FROM study_verdicts"
-                    " GROUP BY check_id, verdict ORDER BY check_id, verdict"
+                    "SELECT check_id, verdict, count(*) AS n,"
+                    " sum(count(*)) OVER (PARTITION BY check_id) AS scans"
+                    " FROM study_verdicts GROUP BY check_id, verdict"
+                    " ORDER BY check_id, verdict"
                 )
             )
             checks: dict[str, dict[str, int]] = {}
-            for check_id, verdict, n in rows:
-                checks.setdefault(check_id, {})[verdict] = n
-        return {"study_scans": scans, "checks": checks}
+            suppressed: set[str] = set()
+            for check_id, verdict, n, group in rows:
+                if group < dashboard.MIN_GROUP or scans < dashboard.MIN_GROUP:
+                    suppressed.add(check_id)
+                else:
+                    checks.setdefault(check_id, {})[verdict] = n
+        return {
+            "study_scans": scans if scans >= dashboard.MIN_GROUP else None,
+            "min_group": dashboard.MIN_GROUP,
+            "checks": checks,
+            "suppressed": sorted(suppressed),
+        }
 
     return app

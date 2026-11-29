@@ -151,6 +151,27 @@ def serve_command(args):
     uvicorn.run(create_app(), host=args.host, port=args.port, proxy_headers=False)
 
 
+def export_static_command(args) -> int:
+    from sqlalchemy import create_engine
+
+    from dpdp_lens import db
+    from dpdp_lens.dashboard import export_static
+
+    engine = create_engine(db.database_url())
+    try:
+        found = export_static(engine, Path(args.outdir), args.sites, args.eval)
+    finally:
+        engine.dispose()
+    if found:
+        # Counts only: a public CI log must never show the name (threat model T68).
+        files = len({f for f, _, _ in found})
+        print(f"refused: {len(found)} site name or domain matches in {files} files "
+              f"of {args.outdir}; do not publish it", file=sys.stderr)  # fmt: skip
+        return 1
+    print(f"static site written to {args.outdir}; no listed site name or domain in it")
+    return 0
+
+
 def proxy_options(command):
     """--proxy, or an explicit --no-proxy: a scan never runs without one of them."""
     way = command.add_mutually_exclusive_group(required=True)
@@ -220,6 +241,21 @@ def main(argv=None):
     )
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
+    export = commands.add_parser(
+        "export-static",
+        help="write the study dashboard and method page as a static site (GitHub Pages)",
+    )
+    export.add_argument("outdir")
+    export.add_argument(
+        "--sites",
+        help="sites list for sectors and the no-names check "
+        "(default: $DPDP_SITES_CSV or data/sites.csv)",
+    )
+    export.add_argument(
+        "--eval",
+        help="precision and recall file from dpdp eval "
+        "(default: $DPDP_EVAL_RESULTS or results/eval/checks.json)",
+    )
     args = parser.parse_args(argv)
     if args.command == "collect":
         collect_command(args)
@@ -233,4 +269,6 @@ def main(argv=None):
         purge_command(args)
     elif args.command == "serve":
         serve_command(args)
+    elif args.command == "export-static":
+        return export_static_command(args)
     return 0

@@ -1,0 +1,25 @@
+:root {
+  --ink: #1d232b; --muted: #5b6470; --line: #d8dde3; --bg: #ffffff; --panel: #f5f7f9;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto; max-width: 64rem; padding: 1.5rem 1rem 3rem;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--ink); background: var(--bg); overflow-wrap: anywhere;
+}
+h1 { font-size: 1.75rem; margin: .5rem 0; }
+h2 { font-size: 1.3rem; margin: 2rem 0 .75rem; border-bottom: 1px solid var(--line); padding-bottom: .25rem; }
+h3 { font-size: 1.05rem; margin: 1rem 0 .25rem; }
+.notice { background: var(--panel); border-left: 4px solid var(--muted); padding: .5rem .75rem; margin: .5rem 0; }
+.hint, .ci, .n, .title, .unmeasured, .suppressed { color: var(--muted); }
+.hint { font-size: .9rem; }
+.n, .title, .tag { font-size: .85rem; }
+.title { display: block; font-weight: normal; }
+.tag { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 0 .3rem; }
+.suppressed, .unmeasured { font-style: italic; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; margin: .5rem 0; }
+th, td { border-bottom: 1px solid var(--line); padding: .3rem .6rem; text-align: left; vertical-align: top; }
+thead th { font-size: .85rem; }
+.chart { position: relative; height: 16rem; margin: .5rem 0; }
+footer { margin-top: 3rem; border-top: 1px solid var(--line); padding-top: 1rem; color: var(--muted); font-size: .9rem; }

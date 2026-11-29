@@ -1,0 +1,79 @@
+{% extends "base.html.j2" %}
+{% block title %}Method{% endblock %}
+{% block heading %}How these figures are made{% endblock %}
+{% block main %}
+<section id="sample">
+  <h2>Sample</h2>
+  <p>A purposive sample of well-known Indian websites, picked by popularity within each sector from a public top-sites list. It is not a random sample of the Indian web: the figures describe these sites only. Large organisations are likely better prepared than small ones, which are absent.</p>
+  <table>
+    <tbody>
+      <tr><th scope="row">Sites in the sites list</th><td>{{ d.sample.listed }}</td></tr>
+      <tr><th scope="row">Sites with a study scan</th><td>{{ d.sample.sites }}</td></tr>
+      <tr><th scope="row">Scanned to the end (in the figures)</th><td>{{ d.sites if d.shown else hidden() }}</td></tr>
+      <tr><th scope="row">Scanned but no scored check could be decided (for example robots.txt or the site refused us)</th><td>{{ d.no_score if d.shown else hidden() }}</td></tr>
+      <tr><th scope="row">Failed</th><td>{{ d.sample.failed | sum(attribute=1) }}</td></tr>
+      <tr><th scope="row">Not finished yet</th><td>{{ d.sample.unfinished }}</td></tr>
+      <tr><th scope="row">Cancelled</th><td>{{ d.sample.cancelled }}</td></tr>
+    </tbody>
+  </table>
+  <h3>Sites scanned per sector</h3>
+  <table>
+    <tbody>
+    {%- for s in d.sectors %}<tr><th scope="row">{{ s.name }}</th><td>{{ s.sites if s.sites is not none else hidden() }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <p>Each site counts once: its latest finished study scan, otherwise its latest study scan. A site is its registrable domain, so <code>www.</code> and other subdomains are the same site.</p>
+</section>
+
+<section id="failures">
+  <h2>Failures and their reasons</h2>
+  {%- if d.sample.failed %}
+  <table>
+    <thead><tr><th scope="col">Reason</th><th scope="col">Sites</th></tr></thead>
+    <tbody>
+    {%- for reason, n in d.sample.failed %}<tr><td>{{ reason }}</td><td>{{ n }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {%- else %}
+  <p>No study scan failed.</p>
+  {%- endif %}
+  <p>A site that blocks the scanner, or whose robots.txt asks us not to scan, is a recorded result, not retried and not replaced. Its checks read "cannot determine". Reasons are grouped into fixed kinds, because the raw message can name the site.</p>
+</section>
+
+<section id="reading">
+  <h2>How to read the figures</h2>
+  <ul>
+    <li><strong>Verdicts.</strong> Each check gives pass, fail, not applicable or cannot determine, always with its evidence. The tool never guesses: when it cannot tell, it says so.</li>
+    <li><strong>Class A and B.</strong> Class A checks are decided from what the scanner observed directly. Class B checks rest on reading meaning from text or on a judgement, so a class B fail reads "likely gap, check by hand".</li>
+    <li><strong>Basis.</strong> Each check is either "stated in the law" (the Act or the Rules say it in terms) or "our reading" (our interpretation of the text).</li>
+    <li><strong>Indicators</strong> are reported but not scored, because nothing in the Act or Rules requires them in that form.</li>
+    <li><strong>Gap rate</strong> is the share of sites failing a check, out of the sites where the check could be decided (pass or fail).</li>
+    <li><strong>Score</strong> is a site's weighted share of scored checks that apply, could be decided and pass. Weights follow one published formula in the rule set.</li>
+    <li><strong>Precision and recall</strong> come from the blind test set and say how far to trust each rate. A rate without them has not been measured against people's labels.</li>
+  </ul>
+</section>
+
+<section id="intervals">
+  <h2>Intervals and small groups</h2>
+  <p>Every rate carries a {{ d.level }}% Wilson score interval. Wilson stays inside 0–100% and behaves well for small groups and for rates near 0% or 100%, where the plain normal interval does not. Sector groups are small, so only large differences between sectors are real.</p>
+  <p>No figure is shown for a group of fewer than {{ d.min_group }} sites: a sector, a check's decided sites, or a sector's sites for one check. A very small group could point to a site without naming it.</p>
+</section>
+
+<section id="limits">
+  <h2>Limits</h2>
+  <ul>
+    <li>This measures readiness, not violations: the main obligations apply from about May 2027.</li>
+    <li>It is not legal advice and certifies nothing. Every result is a machine finding for a person to review.</li>
+    <li>Some obligations cannot be checked from outside: whether data is really necessary, legitimate-use claims, data accuracy, contracts with processors, internal security controls, whether breaches are reported in time, whether data is really erased, duties of Significant Data Fiduciaries, whether parental consent really works, and cross-border transfer limits.</li>
+    <li>The scanner sees only public pages, without signing in, typing into a field or submitting a form, and at most a few pages a site. What happens after sign-up is not seen.</li>
+    <li>Policy checks read English text. A notice only in another language gives "cannot determine".</li>
+    <li>Sectors and the child-directed tag are our own judgement calls, checked by a person.</li>
+  </ul>
+</section>
+
+<section id="versions">
+  <h2>Versions</h2>
+  <p>Rule set {{ d.ruleset_versions | join(", ") or "none" }}; pipeline {{ d.pipeline_versions | join(", ") or "none" }}.
+  {%- if d.eval %} Precision and recall: {{ d.eval.label_set }} set{% if d.eval.pipeline_version %}, pipeline {{ d.eval.pipeline_version }}{% endif %}.{% else %} Precision and recall: not measured yet.{% endif %}</p>
+</section>
+{% endblock %}

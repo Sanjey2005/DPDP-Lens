@@ -140,18 +140,24 @@ def test_saved_pages_are_served_as_downloads_not_html(app):
 def test_aggregates_contain_nothing_from_a_private_scan(app):
     a = sign_up(app, "a@example.test")
     private = submit(a).json()["id"]
+    # 5 study scans: the minimum group size for a figure (task 3.4).
     study = sql(app, "INSERT INTO scans (user_id, kind, target_url, status) SELECT id,"
-                " 'study', 'https://s.test/', 'done' FROM users RETURNING id")[0][0]  # fmt: skip
+                " 'study', 'https://s' || n || '.test/', 'done' FROM users,"
+                " generate_series(1, 5) n RETURNING id")  # fmt: skip
     verdict = ("INSERT INTO verdicts (scan_id, check_id, rule_version, ruleset_version,"
                " check_class, basis, verdict, scored, weight) VALUES (:s, :c, 1, '0.3.0',"
                " 'A', 'runtime', :v, true, 1)")  # fmt: skip
     sql(app, "UPDATE scans SET status = 'done' WHERE id = :s", s=private)
     sql(app, verdict, s=private, c="PRIVATE-ONLY", v="fail")
     sql(app, verdict, s=private, c="N1", v="fail")
-    sql(app, verdict, s=study, c="N1", v="pass")
+    for (s,) in study:
+        sql(app, verdict, s=s, c="N1", v="pass")
+    sql(app, verdict, s=study[0][0], c="N2", v="fail")  # one scan: under 5, withheld
     assert a.get("/api/aggregates").json() == {
-        "study_scans": 1,
-        "checks": {"N1": {"pass": 1}},
+        "study_scans": 5,
+        "min_group": 5,
+        "checks": {"N1": {"pass": 5}},
+        "suppressed": ["N2"],
     }
 
 
