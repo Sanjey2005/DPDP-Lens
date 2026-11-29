@@ -86,7 +86,7 @@ Tasks 3.1-3.7 are merged on `main`, not pushed. 3.6 was yours. 3.8 waits for the
 - **3.7 Language model:** one client for Groq (default) and Ollama on this laptop (fallback); the four modes; stored replies reused; a daily token budget; waits on rate limits and resumes. With no key or no network it falls back to patterns and says so.
 
 **How to try it**
-1. `docker compose up -d` (database, migrations, API, worker, browser, proxy). Then `uv run dpdp invite create` and open http://127.0.0.1:8000/. Sign up with the code, submit a URL, wait for the report, then "Scan again" and "Compare". Good result: a report page with verdicts and evidence links, and a compare page with three lists.
+1. `docker compose up -d` (database, migrations, API, worker, browser, proxy). Then make an invite from the laptop, which reaches the database on port 5433: `DPDP_DATABASE_URL=postgresql+psycopg://dpdp:<your POSTGRES_PASSWORD>@127.0.0.1:5433/dpdp uv run dpdp invite create` (or add that `DPDP_DATABASE_URL` line, as in `.env.example`, to your shell). Open http://127.0.0.1:8000/. Sign up with the code, submit a URL, wait for the report, then "Scan again" and "Compare". Good result: a report page with verdicts and evidence links, and a compare page with three lists.
 2. Policy modes on a saved policy: `uv run dpdp policy data/policies/P1.txt --mode all`. Good result: four sets of answers; the reply comes from the store, so it spends no tokens. Weights for the NLI check are in `.cache/models/`; a fresh checkout fetches them with `uv run python -m dpdp_lens.policy.models`.
 3. Dashboard: open http://127.0.0.1:8000/dashboard/. It stays mostly empty until the study scans exist.
 
