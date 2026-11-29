@@ -34,7 +34,7 @@ Every page load, in every visit, passes one function (`Visit._gate`) **before** 
 
 **Redirects.** A browser follows redirects by itself, and Playwright's interception sees only the first URL. So the gate fetches with redirects switched off; if the answer is a 3xx it hands the browser an empty 3xx and the visit loads the next hop itself, through the gate again. A redirect loop therefore costs at most six counted, spaced loads and ends as `failed: redirects`.
 
-**Only two interactions exist.** `follow_link` accepts only an `<a href>` to an http(s) page and loads it through the gate. `click_consent` accepts only a button-like element, not a submit control in a form, whose text is consent wording ("Accept all", "Reject", "Manage choices", Hindi equivalents). There is no type, fill, press or submit call anywhere. Task 1.5 uses `click_consent`; task 1.6 uses `follow_link`.
+**Only two interactions exist.** `follow_link` accepts only an `<a href>` to an http(s) page and loads it through the gate. `click_consent` accepts only a button-like element, not a submit control in a form, whose text is consent wording ("Accept all", "Reject", "Manage choices", Hindi equivalents). There is no type, fill, press or submit call anywhere. Task 1.5 uses `click_consent`. Task 1.6 loads its extra pages with `visit` (see `pages-forms-transport.md`).
 
 ## Other protections
 

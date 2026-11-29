@@ -173,6 +173,8 @@ class Collector:
         self.rendered = 0  # pages actually shown (not redirects, not refused downloads)
         self.clicks = 0
         self.robots_files: dict[str, str] = {}
+        self.reserved = 0  # page loads held back for a later step; only ever tightens
+        self.blocks: dict = {}  # facts blocks other collectors add before finish()
 
     # --- lifecycle ---
 
@@ -279,8 +281,9 @@ class Collector:
                     "robots", "robots.txt disallows this page or could not be read"
                 )
             raise Refused("robots.txt disallows this page")
-        if len(self.loads) >= self.limits.max_pages:
-            raise Refused(f"page limit of {self.limits.max_pages} reached")
+        if len(self.loads) >= self.limits.max_pages - self.reserved:
+            held = f" ({self.reserved} held back)" if self.reserved else ""
+            raise Refused(f"page limit of {self.limits.max_pages} reached{held}")
         if self.loads:
             wait = self.loads[-1] + self.limits.min_gap_s - self.clock()
             if wait > 0:
@@ -292,14 +295,17 @@ class Collector:
 
     # --- visits ---
 
-    def visit(self, url, label="no-action") -> "Visit | None":
-        """A fresh browser context, then a load of ``url``. None if the scan has ended."""
+    def visit(self, url, label="no-action", follow=True) -> "Visit | None":
+        """A fresh browser context, then a load of ``url``. None if the scan has ended.
+
+        ``follow=False`` stops at the first reply: a redirect is recorded, not followed.
+        """
         if self.stopped:
             self.log("refused", url, reason=f"scan already ended: {self.status}")
             return None
         visit = Visit(self, label, len(self.visits) + 1)
         self.visits.append(visit)
-        if visit.goto(url):
+        if visit.goto(url, follow):
             visit.snapshot("loaded")
         return visit
 
@@ -328,7 +334,7 @@ class Collector:
         )
         dump("runtime.json", runtime)
         dump("actions.json", self.actions)
-        facts = Facts(target=runtime["target"], scan_date=date.today())
+        facts = Facts(target=runtime["target"], scan_date=date.today(), **self.blocks)
         if first is not None and self.status == "ok":
             evidence = [EvidenceRef(file="runtime.json")]
             if shot := first.snapshots[0].get("screenshot"):
@@ -491,7 +497,7 @@ class Visit:
 
     # --- what the caller may do ---
 
-    def goto(self, url) -> bool:
+    def goto(self, url, follow=True) -> bool:
         """Load ``url`` through the gate, one counted hop per redirect. True if a page showed."""
         self._loaded = False
         for _ in range(self.c.limits.max_redirects + 1):
@@ -500,7 +506,7 @@ class Visit:
                 self.page.goto(url, wait_until="load", timeout=self._timeout_ms())
             except PlaywrightError as error:
                 self._navigation_error(error)
-            if self._redirect is None or self.c.stopped:
+            if self._redirect is None or self.c.stopped or not follow:
                 break
             url = self._redirect
         else:
@@ -534,7 +540,7 @@ class Visit:
             pass  # refused or cancelled by us; already logged
         elif "Timeout" in message:
             self.notes.append(f"load timed out: {message}")
-        elif not self.hops:
+        elif not self.hops and not self.c.rendered:  # the site never showed a page
             self.c.end("failed: error", message)
         else:
             self.notes.append(f"navigation error: {message}")
@@ -607,6 +613,16 @@ class Visit:
         except PlaywrightError:
             self.notes.append("network never went idle after the click")
         return True
+
+    def read(self, script):
+        """Run one of our own read-only DOM scripts. None if the page could not be read."""
+        if self.closed:
+            return None
+        try:
+            return self.page.evaluate(script)
+        except PlaywrightError as error:
+            self.notes.append(f"page not read: {str(error).splitlines()[0][:200]}")
+            return None
 
     def snapshot(self, label):
         """Save what the page looks like now: screenshot, HTML, text and cookie flags."""
