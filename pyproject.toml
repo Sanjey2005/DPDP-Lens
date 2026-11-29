@@ -8,6 +8,7 @@ requires-python = ">=3.12"
 dependencies = [
     "jinja2>=3.1.6",
     "playwright>=1.65.2",
+    "publicsuffixlist==1.1.2.20261128",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
 ]

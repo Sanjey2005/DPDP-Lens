@@ -13,7 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-FACTS_SCHEMA_VERSION = "1.0"
+FACTS_SCHEMA_VERSION = "1.1"
 
 
 class Source(StrEnum):
@@ -71,11 +71,15 @@ class Cookie(Fact):
     secure: bool
     http_only: bool
     same_site: Literal["Strict", "Lax", "None"] | None = None
+    owner: str | None = None
+    category: str | None = None
 
 
 class RuntimeFacts(SourceFacts):
     trackers_before_action: list[TrackerHit] | None = None
     tracking_cookies_before_action: list[Cookie] | None = None
+    # Third parties that are not counted: known infrastructure, or "unclassified".
+    other_third_parties: list[TrackerHit] | None = None
 
 
 # --- consent: banner and the reject / accept visits ---
@@ -161,7 +165,7 @@ class ApkFacts(SourceFacts):
 
 
 class Facts(Strict):
-    schema_version: Literal["1.0"] = FACTS_SCHEMA_VERSION
+    schema_version: Literal["1.1"] = FACTS_SCHEMA_VERSION
     target: str
     scan_date: date
     runtime: RuntimeFacts | None = None

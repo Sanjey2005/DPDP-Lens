@@ -41,7 +41,7 @@ Pages name a tracker with a placeholder such as `{{analytics}}`. The server repl
 | `{{pixel}}` | connect.facebook.net | Meta, advertising | sets first-party `_fbp`, calls `/collect` |
 | `{{unknown}}` | static.thirdparty-cdn.test | unclassified, **never a tracker** | nothing |
 
-Any other path on a tracker host returns an empty image with a third-party cookie `<alias>_id`. That these three domains are on the list task 1.4 pins is **assumed**; 1.4 must confirm it.
+Any other path on a tracker host returns an empty image with a third-party cookie `<alias>_id`. A test confirms the classifications ([trackers.md](how-it-works/trackers.md)): the pinned list gives the first two as shown, and calls `facebook.net` "social", so our own entry for `connect.facebook.net` makes it advertising.
 
 ## Checked in a real browser, once
 

@@ -16,10 +16,13 @@ from test_fakesites import ANSWERS, home
 
 from dpdp_lens.cli import main
 from dpdp_lens.collect import Collector, Limits, collect
+from dpdp_lens.engine import evaluate
 from dpdp_lens.facts import Facts
+from dpdp_lens.rules import load_rules
 
 SITES = load_sites()
 TRACKER_HOSTS = {t["host"] for a, t in load_trackers().items() if a != "unknown"}
+BY_HOST = {t["host"]: t for t in load_trackers().values()}
 FAST = Limits(settle_s=2, max_requests_per_visit=100)
 STATUS = {
     "robots-disallow": "robots",
@@ -92,8 +95,6 @@ def test_each_site_gives_its_runtime_facts(scans, name):
     if record["status"] != "ok":
         assert facts.runtime is None  # could not tell
         return
-    # Trackers are classified in 1.4; until then the collector says "could not tell".
-    assert facts.runtime.trackers_before_action is None
     for ref in facts.runtime.evidence:
         assert (folder / ref.file).is_file()
     shot = record["visits"][0]["snapshots"][0]
@@ -114,6 +115,26 @@ def test_tracker_requests_before_action_match_the_answer_table(scans, name):
         assert seen
     else:
         assert not seen
+
+
+@pytest.mark.parametrize("name", SITES)
+def test_c1_on_collected_facts_matches_the_answer_table(scans, name):
+    """Collector -> tracker classification -> facts -> rule engine, end to end."""
+    _, folders = scans
+    facts = Facts.model_validate_json((folders[name] / "facts.json").read_text("utf-8"))
+    c1 = next(r for r in load_rules().rules if r.id == "C1")
+    verdict = evaluate(c1, facts.model_dump(mode="json")).verdict
+    assert verdict.value.replace("_", " ") == ANSWERS[name]["C1"][0]
+    if facts.runtime is None:
+        return
+    for hit in facts.runtime.trackers_before_action or []:
+        expected = BY_HOST[hit.host]
+        assert (hit.owner, hit.category) == (expected["owner"], expected["category"])
+    for hit in facts.runtime.other_third_parties or []:
+        assert (hit.host, hit.category) == (
+            "static.thirdparty-cdn.test",
+            "unclassified",
+        )
 
 
 def test_first_and_third_parties_are_told_apart(scans):

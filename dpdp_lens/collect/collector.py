@@ -31,7 +31,8 @@ from playwright.sync_api import sync_playwright
 
 from dpdp_lens import __version__
 from dpdp_lens.collect.robots import Robots
-from dpdp_lens.facts import EvidenceRef, Facts, RuntimeFacts
+from dpdp_lens.facts import EvidenceRef, Facts
+from dpdp_lens.trackers import runtime_facts, site_of
 
 TOKEN = "DPDP-Lens"  # the name a site uses for us in robots.txt
 INFO_URL = "https://github.com/Sanjey2005/DPDP-Lens"
@@ -87,24 +88,6 @@ CHALLENGE = re.compile(
 )
 RENDERABLE = ("text/html", "application/xhtml+xml", "text/plain")
 
-# Second-level suffixes seen on Indian sites. ponytail: not the Public Suffix List; swap
-# in a pinned copy if 1.4 adds one.
-TWO_PART = {
-    "co.in",
-    "gov.in",
-    "nic.in",
-    "org.in",
-    "net.in",
-    "ac.in",
-    "edu.in",
-    "res.in",
-    "gen.in",
-    "firm.in",
-    "ind.in",
-    "co.uk",
-    "com.au",
-}
-
 
 @dataclass(frozen=True)
 class Limits:
@@ -133,13 +116,6 @@ class Stop(Exception):
     def __init__(self, status, detail=""):
         super().__init__(status)
         self.status, self.detail = status, detail
-
-
-def site_of(host: str) -> str:
-    """The registrable domain, naively: ``www.india.gov.in`` -> ``india.gov.in``."""
-    labels = (host or "").lower().rstrip(".").split(".")
-    n = 3 if ".".join(labels[-2:]) in TWO_PART else 2
-    return ".".join(labels[-n:])
 
 
 def scrub_url(url: str, limit: int = 2000) -> str:
@@ -455,9 +431,8 @@ class Collector:
             evidence = [EvidenceRef(file="runtime.json")]
             if shot := first.snapshots[0].get("screenshot"):
                 evidence.append(EvidenceRef(file=shot))
-            # Which third parties are trackers is task 1.4's call; until it classifies the
-            # hosts in runtime.json these stay None ("could not tell"), never a guess.
-            facts.runtime = RuntimeFacts(evidence=evidence)
+            host = urlsplit(self.target).hostname or ""
+            facts.runtime = runtime_facts(first.record(), host, evidence)
         (self.out / "facts.json").write_text(facts.model_dump_json(indent=1), "utf-8")
 
 

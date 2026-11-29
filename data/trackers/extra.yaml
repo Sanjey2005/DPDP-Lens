@@ -1,0 +1,38 @@
+# Our additions to the pinned list that are not Indian services.
+# `domains` entries replace the list's answer for that host and its subdomains.
+# `cookies` names tracking cookies (shell-style patterns, case matters): the list holds
+# domains only. Every entry needs a public page that supports it; read on 2026-11-29.
+
+domains:
+  # The list calls facebook.net "social"; this host serves the Meta Pixel (fbevents.js).
+  # It also serves the Facebook SDK, which a person should keep in mind.
+  - hosts: [connect.facebook.net]
+    owner: Meta
+    category: advertising
+    source: https://developers.facebook.com/docs/meta-pixel/get-started
+
+cookies:
+  - names: ["_ga", "_ga_*"]
+    owner: Google
+    category: analytics
+    source: https://support.google.com/analytics/answer/11397207
+
+  - names: ["_gid", "_gat", "_gat_*"]
+    owner: Google
+    category: analytics
+    source: https://business.safety.google/adscookies/
+
+  - names: ["_gac_*", "_gcl_*"]
+    owner: Google
+    category: advertising
+    source: https://business.safety.google/adscookies/
+
+  - names: ["_fbp", "_fbc"]
+    owner: Meta
+    category: advertising
+    source: https://developers.facebook.com/docs/marketing-api/conversions-api/parameters/fbp-and-fbc
+
+  - names: ["_clck", "_clsk"]
+    owner: Microsoft
+    category: analytics
+    source: https://learn.microsoft.com/en-us/clarity/cookie-list
