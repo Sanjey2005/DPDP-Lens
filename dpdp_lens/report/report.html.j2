@@ -1,0 +1,117 @@
+<!doctype html>
+{#- Autoescape is on. Never add |safe to anything from the report: it all comes from the scanned site. -#}
+{%- macro verdict_label(c) -%}
+  {%- if c.verdict == "pass" -%}Done well
+  {%- elif c.verdict == "fail" -%}{{ "Gap found" if c.check_class == "A" else "Likely gap, check by hand" }}
+  {%- elif c.verdict == "not applicable" -%}Not applicable
+  {%- else -%}Cannot determine
+  {%- endif -%}
+{%- endmacro -%}
+{%- macro card(c) -%}
+<article class="check verdict-{{ c.verdict | replace(' ', '-') }}">
+  <h3><span class="id">{{ c.id }}</span> {{ c.title }}</h3>
+  <p class="tags">
+    <strong class="label">{{ verdict_label(c) }}</strong>
+    <span class="tag">Basis: {{ c.basis }}</span>
+    <span class="tag">{{ "Class A: observed directly" if c.check_class == "A" else "Class B: read from text or a judgement, check by hand" }}</span>
+    <span class="tag">{{ "Weight " ~ c.weight if c.scored else "Indicator, not scored" }}</span>
+    <span class="tag">Rule version {{ c.rule_version }}</span>
+  </p>
+  {%- if c.fix %}
+  <p class="fix"><strong>What to do:</strong> {{ c.fix }}</p>
+  {%- endif %}
+  {%- if c.reason %}
+  <p class="reason"><strong>Why not decided:</strong> {{ c.reason }}</p>
+  {%- endif %}
+  {%- set items = evidence_for(c) %}
+  {%- if items %}
+  <section class="evidence">
+    <h4>Evidence</h4>
+    <ul>
+    {%- for e in items %}
+      <li>
+        {%- if e.image %}
+        <figure><img src="{{ e.href }}" alt="Screenshot {{ e.href }}"><figcaption><code>{{ e.href }}</code></figcaption></figure>
+        {%- else %}
+        {%- if e.href %}<a href="{{ e.href }}"><code>{{ e.href }}</code></a>
+        {%- else %}<code>{{ e.ref.file }}</code> <span class="note">(not linked: not a plain path inside the evidence folder)</span>
+        {%- endif %}
+        {%- endif %}
+        {%- if e.ref.request_id is not none %} · request <code>{{ e.ref.request_id }}</code>{% endif %}
+        {%- if e.ref.start is not none %} · characters {{ e.ref.start }}–{{ e.ref.end }}{% endif %}
+        {%- if e.quote is not none %}
+        <blockquote>{{ e.quote }}</blockquote>
+        {%- endif %}
+      </li>
+    {%- endfor %}
+    </ul>
+  </section>
+  {%- endif %}
+</article>
+{%- endmacro -%}
+<html lang="en">
+<head>
+<meta http-equiv="Content-Security-Policy" content="{{ csp }}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>DPDP readiness report</title>
+<style>{{ css }}</style>
+</head>
+<body>
+<header>
+  <h1>DPDP readiness report</h1>
+  <p class="target">Site: <code>{{ report.target }}</code></p>
+  <p class="notice"><strong>This report measures readiness, not violations.</strong> The main obligations of the DPDP Act 2023 and the DPDP Rules 2025 apply from about May 2027.</p>
+  <p class="notice"><strong>This is not legal advice</strong> and does not certify compliance. Every result is a machine finding for a person to review.</p>
+</header>
+<main>
+<section class="summary">
+  <h2>Score</h2>
+  {%- if report.score is not none %}
+  <p class="score">{{ "%.0f" | format(report.score * 100) }}%</p>
+  <p>Weighted share of the scored checks that apply and could be decided and that pass.</p>
+  {%- else %}
+  <p class="score">No score</p>
+  <p>No scored check applied and could be decided.</p>
+  {%- endif %}
+  <p class="coverage">Coverage: {{ report.coverage.determined }} of {{ report.coverage.total }} checks could be decided
+  {%- if report.coverage.share is not none %} ({{ "%.0f" | format(report.coverage.share * 100) }}%){% endif %}.</p>
+  {%- if report.disabled_sources %}
+  <p>Evidence sources switched off for this run: {{ report.disabled_sources | join(", ") }}.</p>
+  {%- endif %}
+</section>
+
+<section>
+  <h2>To fix ({{ to_fix | length }})</h2>
+  <p class="hint">Most important first: higher weight, then checks observed directly (class A) before those read from text (class B).</p>
+  {%- for c in to_fix %}{{ card(c) }}{% else %}<p>Nothing found to fix.</p>{% endfor %}
+</section>
+
+<section>
+  <h2>Doing well ({{ well | length }})</h2>
+  {%- for c in well %}{{ card(c) }}{% else %}<p>No check passed.</p>{% endfor %}
+</section>
+
+<section>
+  <h2>Could not determine ({{ undetermined | length }})</h2>
+  {%- for c in undetermined %}{{ card(c) }}{% else %}<p>Every check could be decided.</p>{% endfor %}
+</section>
+
+<section>
+  <h2>Not applicable ({{ not_applicable | length }})</h2>
+  {%- for c in not_applicable %}{{ card(c) }}{% else %}<p>Every check applied.</p>{% endfor %}
+</section>
+</main>
+<footer>
+  <dl>
+    <dt>Scan date</dt><dd>{{ report.scan_date }}</dd>
+    <dt>Pipeline version</dt><dd>{{ report.pipeline_version }}</dd>
+    <dt>Rule set version</dt><dd>{{ report.ruleset_version }}</dd>
+    <dt>Report schema</dt><dd>{{ report.report_schema_version }}</dd>
+    <dt>Facts schema</dt><dd>{{ report.facts_schema_version }}</dd>
+  </dl>
+  <p>DPDP-Lens flags gaps for a person to review. It does not certify compliance and is not legal advice.</p>
+</footer>
+</body>
+</html>
