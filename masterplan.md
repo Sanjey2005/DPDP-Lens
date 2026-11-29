@@ -11,16 +11,17 @@ Owners used below: **You** (Sanjey), **Team** (the other three members), **Claud
 
 ## Where things stand
 
-Updated Sun 29 Nov 2026, night, by the Phase 2 orchestrator. The orchestrator chat keeps this block current (see `ORCHESTRATOR.md`).
+Updated Mon 30 Nov 2026 by the Phase 2 orchestrator. The orchestrator chat keeps this block current (see `ORCHESTRATOR.md`).
 
-- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), all of Phase 1 (1.1–1.11), 2.5 (browser in its own locked-down container, only path out a Squid egress proxy refusing private addresses; `docs/how-it-works/sandbox.md`), 2.2 (Postgres job queue, scan workers, `docker compose up --scale worker=N`; `docs/how-it-works/queue.md`), 2.1 (Postgres schema with Alembic migrations; `docs/how-it-works/database.md`) and 2.3 (FastAPI with invite sign-up, throttled sign-in, CSRF, owner-only scans, daily limit, deny list; `docs/how-it-works/api.md`) and 2.4 (append-only audit log of every action and refusal, owner scan delete, `dpdp purge`; `docs/how-it-works/audit-log.md`). 1,202 tests pass locally (about 10 minutes, including 13 sandbox tests that need Docker); ruff clean.
-- **What works:** `uv run dpdp audit <url> [--fail-on serious]` scans a site within the responsible-scanning limits, applies rule set 0.3.0 and writes `report.json` and `report.html`. The database schema migrates up and down (`docker compose up -d db`, `uv run alembic upgrade head`).
-- **Phase 2 in progress:** 2.6 (request-forgery checks, branch `task-2-6-ssrf`) running; it is the last Phase 2 task. The killed-worker test was timing-sensitive (1 s limit) and is fixed; the 8-worker test failed once in a worktree, passed 10 repeat runs, and prints its cause if it recurs. Owner's Phase 2 answers (limits, throttling, invites, 50 MB cap, deny list) are in `docs/checkpoints.md`.
-- **Checkpoint 1 (Thu 3 Dec) is ready.** Items, decisions made on your behalf and plan gaps are in `docs/checkpoints.md`.
+- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), all of Phase 1 (1.1–1.11) and all of Phase 2 (2.1–2.6). 1,265 tests pass locally (about 10 minutes, including the sandbox tests, which need Docker); ruff clean. CI has not run on GitHub yet.
+- **What works:** `uv run dpdp audit <url> --proxy http://127.0.0.1:3128` (after `docker compose up -d proxy`) scans a site within the responsible-scanning limits and writes `report.json` and `report.html`. The platform runs with `docker compose up`: Postgres, migrations, an API with invite sign-up, throttled sign-in, CSRF tokens, owner-only scans, a daily limit of 10 and a deny list; workers (`--scale worker=N`) on a safe job queue; the browser in its own locked-down container whose only way out is a Squid egress proxy refusing private and internal addresses, redirects, WebSockets and DNS rebinding included; an append-only audit log of every action and refusal. Notes in `docs/how-it-works/` (database, queue, api, audit-log, sandbox, request-forgery).
+- **Phase 2 checkpoint pack** (decisions made on your behalf, open items, plan gaps): `docs/checkpoints.md`, section "Phase 2 checkpoint pack".
+- **Checkpoint 1 (Thu 3 Dec) is ready.** Items, decisions and plan gaps are in `docs/checkpoints.md`.
 - **Built and merged, unticked until your check at Checkpoint 1:** 0.7 site list, 1.2 answer table, 1.3 real-site evidence, 1.7 policy spot-check, 1.8 codebook test.
-- **Kept out of git (local only):** `data/sites.csv`, `data/sampling/`, `data/policies/`, `data/deny-list.txt`, `evidence/`.
-- **Waiting on you:** 0.6; Checkpoint 1; a Groq key by Sun 6 Dec (3.6).
-- **Worker branches:** all merged except the running Phase 2 ones. Leftover branches can be deleted once you have pushed.
+- **Kept out of git (local only):** `data/sites.csv`, `data/sampling/`, `data/policies/`, `data/deny-list.txt`, `evidence/`, `.env`.
+- **Next:** Phase 3 (web app, model path, Android) from task 3.1, in a new orchestrator chat.
+- **Waiting on you:** 0.6; Checkpoint 1; `POSTGRES_PASSWORD` in your `.env`; a Groq key by Sun 6 Dec (3.6).
+- **Worker branches:** all merged (`task-2-*`, `worktree-agent-*`). Leftover branches and agent worktrees under `.claude/worktrees/` can be deleted once you have pushed.
 
 ---
 
@@ -363,7 +364,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [x] **2.5 Browser sandbox and egress proxy** · Claude (opus · xhigh) · needs 2.2
   The browser runs in its own container: not root, no extra privileges, read-only file system, memory and CPU limits, WebRTC off. Its only network path is the egress proxy, which refuses private, loopback, link-local and cloud-metadata addresses. The worker drives it remotely.
   **Done when:** tests run from inside the browser container show that a direct connection to a public address, to the database and to the API each fail, and that a normal public page still loads through the proxy.
-- [ ] **2.6 Request-forgery tests and URL validation** · Claude (opus · high) · needs 2.3, 2.4, 2.5
+- [x] **2.6 Request-forgery tests and URL validation** · Claude (opus · high) · needs 2.3, 2.4, 2.5
   URLs are validated at the API and again on every redirect.
   **Done when:** each of these is blocked and appears in the audit log: localhost, 169.254.169.254, an internal service name, IPv6 loopback and mapped forms, a redirect to a private address, a hostname that resolves to a private address, a WebSocket to a private address. DNS rebinding is covered by a local test DNS server that answers with a public address first and a private one second; the second connection is blocked.
 

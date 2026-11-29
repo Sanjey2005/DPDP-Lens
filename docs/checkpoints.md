@@ -49,3 +49,26 @@ Agreed by the owner at the start of Phase 2; workers follow these.
 - Evidence size cap: 50 MB per scan; over the cap the scan is stopped and marked failed with that reason.
 - Deny list `data/deny-list.txt` (git-ignored): one domain per line; a listed domain blocks its subdomains too; starts empty.
 - All Phase 2 tasks run on opus as marked, at most 4 workers at once; risky diffs get a second opus reader before merge.
+
+### Phase 2 checkpoint pack (Mon 30 Nov)
+
+All of Phase 2 (2.1–2.6) is merged on `main`, not pushed. Every task had an independent second review; each review found real defects, which were fixed before merging.
+
+**Decided on your behalf (technical, within the plan; say if you disagree)**
+- One scan per site at a time, and "site" means the registrable domain (`www.x.in` and `x.in` are one site). (2.2)
+- A worker that dies outright keeps its job for about 6.5 minutes (time limit + grace + stale) before another worker takes it, so one site is never scanned twice at once. Stopping a worker (`docker compose stop`) gives its job back without using an attempt. (2.2)
+- A scan blocked by robots.txt or by the site counts as done, with "cannot determine" verdicts; collector refusals (deny list, request forgery, evidence cap) fail at once without retry. (2.2)
+- Passwords use the standard library's scrypt; slowed sign-ins get "try again in N seconds" (429). Another user's scan answers "not found". An invite used with an e-mail that already has an account is spent, so a code cannot be used to test e-mails. (2.3)
+- A running scan cannot be deleted (409). The audit log never stores e-mail addresses or their hashes; it does not log the anonymous "sign in first" reply or the often-polled list, status and aggregate views. (2.4)
+- The proxy allows CONNECT to port 80 as well as 443, because Playwright tunnels plain http that way; the address checks still apply. The browser server runs in Playwright's `--unsafe` mode (needed to keep Chromium's own sandbox on); only the worker and proxy can reach it, and a test shows a page cannot. (2.5)
+- `dpdp audit` needs the proxy: `docker compose up -d proxy`, then `uv run dpdp audit <url> --proxy http://127.0.0.1:3128`. `--no-proxy` still works and warns. Without the proxy a page could reach services on the laptop. The sample GitHub Action now starts the proxy too, and the proxy starts without a `.env`. Checked: a scan of your site r4 through the proxy gives the same 24 verdicts as the Checkpoint 1 run. (2.6)
+
+**Open for you**
+- Your `.env` has no `POSTGRES_PASSWORD`. Copy that line from `.env.example` with your own password before `docker compose up` of the database, API or workers.
+- CI has not run on GitHub yet. The sandbox job needs Docker 28 or newer on the runner (isolated networks); if it fails there, the fix is a one-line network option.
+
+**Plan gaps (for a checkpoint; not built)**
+- A separate database role for the app with insert-only rights on the audit log (today a trigger refuses changes, but the table owner could drop it).
+- Tying every proxy refusal to its scan: HTTPS sub-resources and WebSockets refused by the proxy show only in the proxy's log (per-scan proxy credentials would fix it).
+- From Checkpoint 1, still open: a log of the scanner's own actions; a minimum group size on public figures (3.4). Now covered: DNS-rebinding test server (2.6), sign-in throttling and CSRF (2.3), evidence size cap (2.2), deny list (2.3).
+- The 8-worker test failed once in a worker's checkout and passed 10 repeat runs; it now prints its cause if it recurs.
