@@ -37,7 +37,7 @@ blocks:
     C3: [pass, "a 'Cookie settings' button stays on the page and reopens the banner"]
     C3b: [pass, "'Reject all' is on the first layer of the banner"]
     C4: [pass, "no tracker request or cookie after 'Reject all'"]
-    X1: [pass, "the Google and Meta trackers match /privacy 'Cookies, analytics and sharing'"]
+    X1: [pass, "the Google analytics and advertising trackers match /privacy 'Cookies, analytics and sharing'"]
   unasked_trackers: &unasked_trackers
     C1: [fail, "tracker script tags in the home page run before any choice"]
     C2: [fail, "trackers load and there is no consent banner"]
@@ -63,12 +63,14 @@ sites:
     <<: [*notice, *hindi, *good_banner, *good_form, *https, *adult]
     C1: [pass, "only static.thirdparty-cdn.test (on no tracker list) and the sid cookie load before a choice"]
     C6: [pass, "the form on /signup contains a link to /privacy"]
+    X1: [pass, "the Google analytics and advertising and Meta pixel trackers match /privacy 'Cookies, analytics and sharing'"]
 
   preconsent:
     <<: [*notice, *hindi, *good_banner, *no_forms, *https, *adult]
     C1: [fail, "consent.js (before) loads the analytics tracker and its _ga cookie before any choice"]
     C2: [pass, "the banner asks with 'Accept all' and 'Reject all' (loading early is C1's gap)"]
     C4: [pass, "the early load stops once 'Reject all' is chosen; nothing follows it"]
+    X1: [pass, "the Google analytics tracker matches /privacy 'Cookies, analytics and sharing'"]
 
   reject-ignored:
     <<: [*notice, *hindi, *good_banner, *no_forms, *https, *adult]
@@ -118,7 +120,7 @@ sites:
     R1: *none
     B1: *none
     C6: [fail, "the consent form on the home page has no privacy link"]
-    X1: [cannot determine, "no privacy notice to compare with"]
+    X1: [pass, "no tracker loads, so there is nothing for a notice to contradict"]
     X2: [cannot determine, "no privacy notice to compare with"]
 
   bare-policy:

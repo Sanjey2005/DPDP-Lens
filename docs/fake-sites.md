@@ -74,11 +74,14 @@ The catalogue wording leaves these open. The table takes the answer shown; chang
 5. **C5 with a pre-ticked "Keep me signed in"** (traps): **pass**, since the box does not record consent.
 6. **S1 without HSTS** (no-hsts): **pass**, HSTS reported alongside (catalogue v0.1). Under the v0 wording, which lists HSTS as a signal, one could say fail.
 7. **N8 with no notice but a contact page** (no-policy-link): **pass**. N8 counts site pages. N5 and N9 stay "cannot determine".
-8. **N2–N9, K1, R1, B1, X1, X2 when no notice is found:** cannot determine, not fail. N1 already reports the gap.
-9. **X1 with no tracker observed:** pass, whether or not the notice mentions trackers.
+8. **When no notice is found**, N2–N7, N9, K1, R1, B1 and X2 are cannot determine, not fail (proof or silence). That includes N5, N9 and X2. N1 already reports the gap. N8 can still be decided from other site pages (call 7), and X1 from the trackers alone (call 9).
+9. **X1 with no tracker observed:** pass, whether or not the notice mentions trackers, and also when no notice is found (no-policy-link): there is nothing to contradict.
 10. **C6 and X2 cover consent forms.** Every bad form here asks for consent, so the v0 and v0.1 wordings give the same answers.
 11. **K2 on a site that could not be scanned** but is not tagged child-directed: not applicable, because the tag is set by hand.
-12. **endless:** runtime and consent checks are cannot determine; checks on pages already read are decided.
+12. **endless:** C5, C6, X2 and S1 are decided from the DOM and headers of the cut-off visit. C1–C4 (with C3b) and X1 are cannot determine, because its network log is incomplete. Notice checks are decided from the pages read.
+13. **C4 counts only what is new after "reject":** new tracker requests and newly set tracking cookies. Cookies set before the choice are C1's concern, so preconsent passes C4.
+14. **S1 reads a form's action as written:** an `http://` action fails even if the site sends HSTS (http-form).
+15. **C6 needs the notice or policy link on the form's own page,** at the point of collection. A footer link on another page does not count (form-no-notice).
 
 ## Answer table
 
@@ -125,7 +128,7 @@ P pass · **F** fail · – not applicable · ? cannot determine
 | no-withdraw | P | P | P | P | P | P | P | P | P | P | P | **F** | P | P | – | – | P | – | P | P | P | P | – |
 | preticked | P | P | P | P | P | P | P | P | P | P | – | – | – | – | **F** | P | P | – | P | P | P | P | P |
 | form-no-notice | P | P | P | P | P | P | P | P | P | P | – | – | – | – | P | **F** | P | – | P | P | P | P | P |
-| no-policy-link | **F** | ? | ? | ? | ? | ? | ? | P | ? | P | – | – | – | – | P | **F** | ? | – | ? | ? | P | ? | ? |
+| no-policy-link | **F** | ? | ? | ? | ? | ? | ? | P | ? | P | – | – | – | – | P | **F** | ? | – | ? | ? | P | P | ? |
 | bare-policy | P | **F** | **F** | **F** | **F** | **F** | **F** | **F** | **F** | P | – | – | – | – | P | P | **F** | – | **F** | **F** | P | P | **F** |
 | contradiction | P | P | P | P | P | P | **F** | P | **F** | **F** | **F** | – | – | – | P | P | **F** | – | P | P | P | **F** | **F** |
 | english-only | P | P | P | P | P | P | **F** | P | P | P | – | – | – | – | – | – | P | – | P | P | P | P | – |
@@ -190,7 +193,7 @@ P pass · **F** fail · – not applicable · ? cannot determine
 - N1 fail: no page links to a privacy notice; the footer has only Contact and Terms
 - N2, N3, N4, N5, N6, N7, N9, K1, R1, B1 cannot determine: no privacy notice was found to read
 - C6 fail: the consent form on the home page has no privacy link
-- X1, X2 cannot determine: no privacy notice to compare with
+- X2 cannot determine: no privacy notice to compare with
 
 **bare-policy** (`bare-policy.test`): A vague privacy policy that misses every disclosure, with near-miss wording.
 
