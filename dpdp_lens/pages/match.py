@@ -25,6 +25,24 @@ PRIVACY_TITLE = _rx(r"privacy\s+(?:policy|notice|statement)")
 PRIVACY_PATH = _rx(r"privacy", r"data[-_]?protection")
 # A cookie control, not the notice.
 NOT_NOTICE = _rx(r"\b(?:settings|preferences|choices|options|manage|opt[- ]?out)\b")
+# A notice link is a short label ("Privacy Policy"); a headline that mentions privacy is not.
+MAX_LINK_WORDS = 6
+# ponytail: URL shapes of news articles and blog posts, widen when a real site slips through.
+ARTICLE_URL = _rx(
+    r"/article\d", r"\.ece$", r"/\d{4}/\d{1,2}/",  # news CMS ids, dated permalinks
+    r"(?:^|/)(?:[^/-]+-){5,}[^/-]+",  # a headline slug of six or more words
+)  # fmt: skip
+# What a page that is a notice is about, for the page check after loading.
+POLICY_TERMS = tuple(
+    _rx(p)
+    for p in (
+        r"personal (?:data|information)", r"\bcollect", r"\bprocess(?:ing)?\b",
+        r"\b(?:share|sharing|disclos)", r"third[- ]part", r"\bcookies?\b", r"\bconsent",
+        r"\bretain|retention", r"\byour rights\b|\bright to\b", r"grievance|complaint",
+        r"data protection", r"\bwithdraw", r"\bsecurity\b|safeguard", r"\bpurposes?\b",
+    )
+)  # fmt: skip
+MIN_POLICY_TERMS = 6
 # Sites that put their own "Privacy Policy" link on other people's pages (reCAPTCHA etc).
 OTHER_PEOPLE = {
     "google.com",
@@ -83,14 +101,34 @@ def same_site(url: str, other: str) -> bool:
     )
 
 
+def _notice_label(text: str) -> bool:
+    """Short link text naming a privacy notice, not a cookie control."""
+    return (
+        bool(PRIVACY_WORDS.search(text))
+        and not NOT_NOTICE.search(text)
+        and len(text.split()) <= MAX_LINK_WORDS
+    )
+
+
 def is_privacy(link: dict) -> bool:
     parts = urlsplit(link["url"])
-    if NOT_NOTICE.search(link["text"]):
+    if NOT_NOTICE.search(link["text"]) or ARTICLE_URL.search(parts.path):
         return False
-    return bool(
-        PRIVACY_WORDS.search(link["text"])
-        or PRIVACY_PATH.search(f"{parts.path}#{parts.fragment}")
+    return _notice_label(link["text"]) or bool(
+        PRIVACY_PATH.search(f"{parts.path}#{parts.fragment}")
     )
+
+
+def is_policy_page(title: str, heading: str, text: str) -> bool:
+    """Does a loaded page read as a privacy notice? A news story about privacy does not.
+
+    ponytail: a heading word or a count of policy terms, not a classifier. A notice with
+    an odd title and few of these terms is "cannot determine", which is the safe side.
+    """
+    if PRIVACY_WORDS.search(f"{title} {heading}"):
+        return True
+    text = text or ""
+    return sum(bool(term.search(text)) for term in POLICY_TERMS) >= MIN_POLICY_TERMS
 
 
 def _same_page(url: str, here: str) -> bool:
@@ -137,8 +175,7 @@ def privacy_candidates(links: list[dict], here: str) -> list[dict]:
 def script_privacy_control(links: list[dict]) -> bool:
     """Is there something that looks like a notice link but that we cannot follow?"""
     return any(
-        PRIVACY_WORDS.search(link["text"])
-        and not NOT_NOTICE.search(link["text"])
+        _notice_label(link["text"])
         and (
             link["tag"] != "a"
             or link["raw"] in ("", "#")

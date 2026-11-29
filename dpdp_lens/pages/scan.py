@@ -32,6 +32,7 @@ DOM_SCRIPT = Path(__file__).with_name("dom.js").read_text("utf-8")
 MAX_POLICY_TRIES = 2  # the second one only if the first link is dead
 MAX_INDIAN_TRIES = 2
 MAX_LINKS = 5
+NOT_A_POLICY = "policy link found but page is not a policy"
 # A phone number or an email address: what makes a mention of an officer a "contact".
 REACHABLE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?\d[\d ()-]{8,}\d")
 RUNTIME = [EvidenceRef(file="runtime.json")]
@@ -186,18 +187,33 @@ class _Reader:
     def find_policy(self, home: Page):
         """(links to list as ``privacy_links`` or None, the notice page if it was read)."""
         candidates = match.privacy_candidates(home.dom["links"], home.url)
-        dead, policy = [], None
+        dead, wrong, tried, policy = [], [], [], None
         for link in candidates[:MAX_POLICY_TRIES]:
+            tried.append(link)
             policy, status = self.open(link["url"], "policy")
             if policy and _key(policy.url) == _key(home.url):
                 self.pages.remove(policy)
                 self.skip(link["url"], "policy", "led back to the home page: not read")
                 policy = None
+            elif (
+                policy
+                and policy.text is not None
+                and not match.is_policy_page(
+                    policy.dom["title"], policy.dom["heading"], policy.text
+                )
+            ):
+                # Patterns mode on a news story gives "fail"s it has no proof for.
+                self.skip(link["url"], "policy", NOT_A_POLICY)
+                wrong.append(link)
+                policy = None
+                continue
             if policy or status not in (404, 410):
                 break
             dead.append(link)
-        live = [link for link in candidates if link not in dead]
-        if live:
+        live = [link for link in candidates if link not in dead + wrong]
+        if wrong and all(x in dead + wrong for x in tried):
+            found = None  # links that say "privacy" but lead elsewhere: cannot tell
+        elif live:
             found = [
                 Link(url=scrub_url(x["url"]), text=x["text"], evidence=home.refs)
                 for x in live[:MAX_LINKS]

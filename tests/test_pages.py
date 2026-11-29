@@ -16,7 +16,7 @@ from dpdp_lens.collect import Limits
 from dpdp_lens.engine import evaluate
 from dpdp_lens.facts import Facts
 from dpdp_lens.pages import match, scan
-from dpdp_lens.rules import Rule
+from dpdp_lens.rules import Rule, load_rules
 
 SITES = load_sites()
 FAST = Limits(settle_s=1, max_requests_per_visit=100)
@@ -338,7 +338,7 @@ def test_a_language_switcher_to_a_non_notice_page_does_not_count(fake_web, tmp_p
         "english-only",
         {
             "/privacy": page(
-                "<p>This notice says how we use your data.</p>"
+                "<title>Privacy notice</title><p>This notice says how we use your data.</p>"
                 '<a href="/hindi-home" hreflang="hi">हिन्दी</a>'
             ),
             "/hindi-home": page(hindi),
@@ -428,6 +428,97 @@ def test_a_later_page_that_fails_to_load_does_not_end_the_scan(fake_web, tmp_pat
     assert runtime(tmp_path)["status"] == "ok" and facts.runtime is not None
     assert [s.kind for s in facts.page.skipped] == ["signup"]
     assert facts.page.forms is None and facts.page.indian_notice_languages == ["hi"]
+
+
+# --- a news article is not a privacy notice (real-site audit bug) ---
+
+ARTICLE_URL = (
+    "/photos/news-in-frames-the-struggle-behind-the-scenes/article71756828.ece"
+)
+ARTICLE_LINK = (
+    f'<main><a href="{ARTICLE_URL}">Tamasha artistes sustain a folk theatre form amidst '
+    "hardships, including bare-minimum facilities and a lack of privacy, while droughts "
+    "hit the villages</a></main>"
+)
+ARTICLE = page(
+    "<!doctype html><html lang=en><title>News in frames: behind the scenes</title>"
+    "<h1>News in frames</h1><p>Artistes travel for months and live with a lack of "
+    "privacy. The troupe performs in villages across the state.</p></html>"
+)
+POLICY_CHECKS = ("N2", "N3", "N4", "N5", "N6", "N9", "K1", "R1", "B1")
+
+
+def verdicts(facts, checks=POLICY_CHECKS):
+    rules = {r.id: r for r in load_rules().rules}
+    data = facts.model_dump(mode="json")
+    return {c: evaluate(rules[c], data).verdict for c in checks}
+
+
+def test_an_article_link_mentioning_privacy_loses_to_the_real_notice(
+    fake_web, tmp_path
+):
+    # The notice is on another site of the same owner, as on the audited news site.
+    footer = '<a href="https://compliant.test/privacy">Privacy Policy</a>'
+    serve(
+        fake_web,
+        "english-only",
+        {"/": page(HOME.format(footer) + ARTICLE_LINK), ARTICLE_URL: ARTICLE},
+    )
+    facts = run(fake_web, "english-only", tmp_path)
+    assert [x.url for x in facts.page.privacy_links] == [
+        "https://compliant.test/privacy"
+    ]
+    assert ARTICLE_URL not in [h.path for h in fake_web.log]
+    assert set(verdicts(facts).values()) == {"pass"}
+
+
+def test_only_an_article_link_mentioning_privacy_is_no_notice(fake_web, tmp_path):
+    serve(
+        fake_web,
+        "english-only",
+        {"/": page(HOME.format("") + ARTICLE_LINK), ARTICLE_URL: ARTICLE},
+    )
+    facts = run(fake_web, "english-only", tmp_path)
+    assert facts.page.privacy_links == [] and facts.policy is None
+    assert ARTICLE_URL not in [h.path for h in fake_web.log]
+    assert set(verdicts(facts).values()) == {"cannot determine"}
+
+
+def test_a_notice_link_to_a_page_that_is_not_a_notice_is_cannot_determine(
+    fake_web, tmp_path
+):
+    serve(
+        fake_web,
+        "english-only",
+        {
+            "/": page(HOME.format('<a href="/privacy">Privacy</a>')),
+            "/privacy": ARTICLE,
+        },
+    )
+    facts = run(fake_web, "english-only", tmp_path)
+    assert facts.policy is None and facts.page.privacy_links is None
+    (skipped,) = [s for s in facts.page.skipped if s.kind == "policy"]
+    assert skipped.reason == "policy link found but page is not a policy"
+    assert facts.page.indian_notice_languages is None
+    assert set(verdicts(facts, (*POLICY_CHECKS, "N1")).values()) == {"cannot determine"}
+
+
+@pytest.mark.parametrize(
+    "text, url, privacy",
+    [
+        ("Privacy Policy", "/privacy", True),
+        ("गोपनीयता नीति", "/niti", True),
+        ("Privacy", "/legal/privacy-notice", True),
+        ("Click here to read our full Privacy Policy now", "/privacy-policy", True),
+        ("Tamasha artistes face hardships and a lack of privacy", "/a", False),
+        ("Privacy in the news", "/news/2024/05/privacy-in-the-news", False),
+        ("WhatsApp privacy update", "/tech/whatsapp-privacy/article123.ece", False),
+        ("Privacy settings", "/privacy", False),
+    ],
+)
+def test_is_privacy_link(text, url, privacy):
+    link = {"tag": "a", "text": text, "url": f"https://shop.test{url}", "footer": False}
+    assert match.is_privacy(link) is privacy
 
 
 # --- matchers ---
