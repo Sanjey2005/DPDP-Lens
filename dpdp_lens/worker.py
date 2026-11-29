@@ -29,6 +29,8 @@ from urllib.parse import urlsplit
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from dpdp_lens.db import EVIDENCE_LOCK
+
 log = logging.getLogger("dpdp_lens.worker")
 
 EVIDENCE_CAP = 50_000_000  # bytes per scan (owner's answer, docs/checkpoints.md)
@@ -500,6 +502,9 @@ class Worker:
                     if shot.get(key):
                         page_of[shot[key]] = page
 
+        # Shared with other workers, exclusive with `dpdp purge`, until this transaction
+        # commits: purge never deletes a file between our check and our row.
+        c.execute(text("SELECT pg_advisory_xact_lock_shared(:k)"), {"k": EVIDENCE_LOCK})
         job.bytes, files = 0, {}  # name -> (sha256, path)
         for path in sorted(out.rglob("*")):
             if not path.is_file() or path.name in NOT_EVIDENCE:

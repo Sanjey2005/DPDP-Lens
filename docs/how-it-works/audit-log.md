@@ -44,7 +44,7 @@ A new action means adding it to `ACTIONS` in `audit_log.py` and to this table; `
 
 - The app connects as the table's owner, who could drop the trigger (`ALTER TABLE ... DISABLE TRIGGER`). A separate database role with only `INSERT` and `SELECT` on `audit_log` would close that; it needs a second login in `compose.yaml` and `.env`, so it is not done here.
 - The scanner's own actions (pages loaded, banner clicks) are not in this log yet; that is a parked gap for the workers (task 2.2).
-- `dpdp purge` while a worker is storing the same file: the database stays consistent (the foreign key above), but if a worker writes a file, `purge` removes it, and the worker then adds its row, that row points to a missing file (served as 404). Run `dpdp purge` when no scan is running.
+- `dpdp purge` and a worker storing the same file cannot interleave. A Postgres advisory lock (key `EVIDENCE_LOCK` in `dpdp_lens/db/__init__.py`) is held shared by every worker while it stores evidence, until its transaction commits, and exclusive by `dpdp purge` for the whole purge: row delete, commit and file removal. So purge waits for running stores to finish, and stores wait for a purge (`tests/test_worker.py` shows purge waiting).
 - Rows are not throttled: a client sending forged requests or wrong passwords adds one row each (refused sign-ins are cheap, the 15-minute lock does not stop the rows). The log is never pruned, so a flood grows the table; a rate limit in front of the API (when a tunnel is added) is the fix.
 - The anonymous 401 ("sign in first") is not logged.
 - `GET /api/scans` (the list), `GET /api/scans/{id}` when found, and aggregates are not logged: they are polled often and show nothing beyond the user's own list.

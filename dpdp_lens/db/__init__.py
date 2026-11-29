@@ -12,6 +12,9 @@ from alembic import command
 from alembic.config import Config
 
 MIGRATIONS = Path(__file__).parent / "migrations"
+# Advisory lock key for evidence files: a worker storing evidence holds it shared (until
+# its transaction commits), `dpdp purge` holds it exclusive. Any fixed number works.
+EVIDENCE_LOCK = 0x44504450  # "DPDP"
 
 
 def database_url() -> str:

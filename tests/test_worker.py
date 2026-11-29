@@ -307,6 +307,50 @@ def test_sigterm_gives_the_job_back_without_costing_an_attempt(dburl, tmp_path):
     assert not alive(orphan)
 
 
+def test_purge_waits_while_a_store_holds_the_evidence_lock(
+    dburl, tmp_path, monkeypatch, capsys
+):
+    from dpdp_lens.cli import main
+
+    [scan] = add_scans(dburl, ["https://purged.test/"])
+    holding, release = threading.Event(), threading.Event()
+
+    class SlowStore(Worker):
+        def _keep(self, c, sha, path):  # runs with the shared evidence lock held
+            holding.set()
+            release.wait(10)
+            super()._keep(c, sha, path)
+
+    w = SlowStore(dburl, tmp_path, scan=worker_stubs.quick_scan, **FAST)
+    store = threading.Thread(target=w.run_once)
+    store.start()
+    assert holding.wait(30)
+    monkeypatch.setenv("DPDP_DATABASE_URL", dburl)
+    purge = threading.Thread(
+        target=main, args=(["purge", "--evidence-root", str(tmp_path)],)
+    )
+    purge.start()
+    wait_for(
+        lambda: sql(
+            dburl, "SELECT 1 FROM pg_stat_activity WHERE wait_event = 'advisory'"
+        )
+    )
+    time.sleep(0.3)
+    assert purge.is_alive()  # waiting for the store, not deleting under it
+    release.set()
+    store.join(timeout=30)
+    purge.join(timeout=30)
+    assert not purge.is_alive() and scan_row(dburl, scan)["status"] == "done"
+    files = sql(
+        dburl,
+        "SELECT e.path FROM scan_evidence se JOIN evidence e USING (sha256) "
+        "WHERE se.scan_id = :s",
+        s=scan,
+    )
+    assert files and all((tmp_path / f["path"]).is_file() for f in files)
+    assert "purged 0 unlinked evidence rows" in capsys.readouterr().out
+
+
 def test_keep_file_with_two_writers_and_a_damaged_file(tmp_path):
     data = os.urandom(3_000_000)
     sha = hashlib.sha256(data).hexdigest()
