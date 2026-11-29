@@ -88,6 +88,41 @@ def invite_command(args):
     print(f"single use, expires {expires}. Only its hash is stored: copy it now.")
 
 
+def purge_command(args):
+    """Delete evidence rows no scan links any more, then their files inside the root."""
+    import os
+
+    from sqlalchemy import create_engine, text
+
+    from dpdp_lens import audit_log, db
+
+    root = Path(
+        args.evidence_root or os.environ.get("DPDP_EVIDENCE_ROOT") or "evidence"
+    ).resolve()
+    with create_engine(db.database_url()).begin() as c:
+        # A link added meanwhile makes this DELETE fail on the foreign key: nothing lost.
+        paths = c.execute(
+            text(
+                "DELETE FROM evidence e WHERE NOT EXISTS"
+                " (SELECT 1 FROM scan_evidence se WHERE se.sha256 = e.sha256)"
+                " RETURNING path"
+            )
+        ).all()
+        files = []
+        for (path,) in paths:
+            # The file itself (a symlink is removed, never followed), only inside the root.
+            f = (root / path).parent.resolve() / Path(path).name
+            if f.is_relative_to(root) and (f.is_symlink() or f.is_file()):
+                files.append(f)
+        audit_log.record(
+            c, "purge", scope="evidence", rows=len(paths), files=len(files)
+        )
+    # Files go only after the commit, so a failed purge never loses a file it still needs.
+    for f in files:
+        f.unlink(missing_ok=True)
+    print(f"purged {len(paths)} unlinked evidence rows and {len(files)} files")
+
+
 def serve_command(args):
     import uvicorn
 
@@ -142,6 +177,12 @@ def main(argv=None):
     invite_commands.add_parser(
         "create", help="print a new single-use invite code (valid 14 days)"
     )
+    purge = commands.add_parser(
+        "purge", help="delete evidence files that no scan links any more (audited)"
+    )
+    purge.add_argument(
+        "--evidence-root", help="default: DPDP_EVIDENCE_ROOT, else ./evidence"
+    )
     serve = commands.add_parser(
         "serve", help="run the API (database: DPDP_DATABASE_URL)"
     )
@@ -156,6 +197,8 @@ def main(argv=None):
         worker_command(args)
     elif args.command == "invite":
         invite_command(args)
+    elif args.command == "purge":
+        purge_command(args)
     elif args.command == "serve":
         serve_command(args)
     return 0
