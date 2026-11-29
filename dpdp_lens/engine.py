@@ -17,7 +17,9 @@ from dpdp_lens import __version__
 from dpdp_lens.facts import FACTS_SCHEMA_VERSION, EvidenceRef, Facts, Source, Strict
 from dpdp_lens.rules import PLACEHOLDER, Condition, Rule, RuleSet
 
-REPORT_SCHEMA_VERSION = "1.0"
+# 1.1: each check carries its legal references and the serious flag; evidence carries
+# its kind and, for a recorded request, the method and scrubbed URL (task 1.10).
+REPORT_SCHEMA_VERSION = "1.1"
 
 
 class Verdict(StrEnum):
@@ -25,6 +27,44 @@ class Verdict(StrEnum):
     failed = "fail"
     not_applicable = "not applicable"
     cannot_determine = "cannot determine"
+
+
+class RequestInfo(Strict):
+    method: str
+    url: str  # query values dropped (collector's scrub_url)
+
+
+class Evidence(EvidenceRef):
+    """An evidence reference as the report shows it."""
+
+    kind: str | None = None  # screenshot, saved page, saved text, network request, ...
+    request: RequestInfo | None = None  # filled by dpdp_lens.audit from runtime.json
+
+
+# ponytail: kind from the file name; collectors name files by hash plus extension.
+_KINDS = {
+    "runtime.json": "network record",
+    "consent.json": "consent visits record",
+    "actions.json": "scanner action log",
+}
+_SUFFIX_KINDS = {
+    ".png": "screenshot",
+    ".jpg": "screenshot",
+    ".jpeg": "screenshot",
+    ".html": "saved page",
+    ".txt": "saved text",
+    ".csv": "site list",
+    ".yaml": "site list",
+}
+
+
+def evidence_kind(ref: EvidenceRef) -> str | None:
+    name = ref.file.rsplit("/", 1)[-1]
+    if name == "runtime.json" and ref.request_id:
+        return "network request"
+    if name in _KINDS:
+        return _KINDS[name]
+    return _SUFFIX_KINDS.get("." + name.rsplit(".", 1)[-1].lower())
 
 
 class CheckResult(Strict):
@@ -37,11 +77,13 @@ class CheckResult(Strict):
     title: str
     check_class: Literal["A", "B"] = Field(alias="class")
     basis: str
+    legal: list[str] = Field(default_factory=list)  # references, e.g. "Act s.5(1)"
     scored: bool
     weight: float
+    serious: bool = False
     verdict: Verdict
     reason: str | None = None  # why it could not be determined
-    evidence: list[EvidenceRef]
+    evidence: list[Evidence]
     fix: str | None = None  # only for fail
 
 
@@ -107,6 +149,15 @@ class _Run:
             return len(value) > 0
         if c.op == "le":
             return value <= c.value
+        if c.op == "contains":
+            return c.value in value
+        if c.op == "subset":
+            other, ev = resolve(self.facts, c.of)
+            self.evidence += ev
+            if other is None:
+                self.unknown.append(c.of)
+                return None
+            return set(value) <= set(other)
         return value == c.value
 
 
@@ -171,11 +222,16 @@ def evaluate(rule: Rule, facts: dict) -> CheckResult:
         title=rule.title,
         check_class=rule.check_class,
         basis=rule.basis,
+        legal=[x.ref for x in rule.legal],
         scored=rule.scored,
         weight=rule.weight,
+        serious=rule.serious,
         verdict=verdict,
         reason=reason,
-        evidence=_dedupe(run.evidence),
+        evidence=[
+            Evidence(**r, kind=evidence_kind(EvidenceRef(**r)))
+            for r in _dedupe(run.evidence)
+        ],
         fix=_fill(rule.fix, facts) if verdict is Verdict.failed else None,
     )
 

@@ -16,6 +16,8 @@ The page shows, in order:
 
 Each check shows its verdict in report wording (masterplan section 7): a pass reads "Done well", a class A fail "Gap found", a class B fail **"Likely gap, check by hand"**. It also shows the basis tag ("stated in the law" / "our reading"), the class, the weight (or "Indicator, not scored"), the fix text and the evidence. Evidence is shown as a screenshot (`.png`, `.jpg`, `.jpeg`, `.webp`), as a link to the file plus the request id, or, for a text span, as the quoted passage read from the saved text (capped at 2000 characters).
 
+Since report schema 1.1 (task 1.10), each check also shows its legal references and a "Serious gap" tag (a fail of a rule marked `serious`). Each evidence item shows its kind (screenshot, saved page, network request, …), and a recorded request shows its method and URL with query values dropped, as text and never as a link (T20). A file is linked only when it exists inside the scan folder, so the fake sites' `tests/fakesites/sites.yaml` and a real scan's `data/sites.csv` are shown as text.
+
 Printing from the browser gives a clean PDF: print CSS removes backgrounds and avoids page breaks inside a check.
 
 ## Why it is built this way: the report shows hostile content
@@ -35,7 +37,7 @@ Titles, URLs, cookie names, policy text and file names all come from the scanned
 - `test_sec_xss_01_hostile_report_cannot_run_script` (SEC-XSS-01): a report whose every string field carries payloads (`<script>`, `</script>`, `</style>`, `</title>`, `onerror=`, `<svg onload>`, `javascript:` iframes, a 200 000-character string) and whose evidence paths are `javascript:`, `data:` (including SVG), traversal and attribute-breaking strings. The output is parsed with Python's `HTMLParser`. The test asserts: no `<script>` element; only the tags the template itself uses; no `on*` attribute; no `href`/`src` with a scheme, a leading `/` or `..`; a CSP that forbids script with no `unsafe-inline`; and the payload visible as escaped text.
 - `test_sec_xss_02_scanned_urls_never_clickable` (SEC-XSS-02): hostile evidence paths produce no link at all.
 
-A real-browser check of the script-injection fake site comes with task 1.10.
+`tests/test_rules_fakesites.py` renders the report of every fake site from a real scan. For the injection site, whose title, links, form labels and policy text carry script payloads, it asserts no script element, no `on*` attribute, no `javascript:` or other scheme in a link, only template tags, a CSP, and the payloads visible as escaped text.
 
 ## How to explain it
 

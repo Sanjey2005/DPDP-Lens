@@ -44,7 +44,8 @@ NEAR_MISS = {
 
 
 def test_patterns_cover_every_policy_topic():
-    topics = set(PolicyFacts.model_fields) - {"evidence", "language", "grievance_days"}
+    derived = {"evidence", "language", "grievance_days", "data_items", "rights_named"}
+    topics = set(PolicyFacts.model_fields) - derived
     assert set(FIELD.values()) == topics
 
 
@@ -145,3 +146,47 @@ def test_spot_check_table_matches_expected_yaml():
         if re.match(r"\| P\d", line)
     ]
     assert {(p, c): e for p, c, e in rows} == want
+
+
+CLAIMS = {
+    "We do not use cookies, trackers or analytics tools.": ("no_tracking_claim", True),
+    "We never share, sell or disclose your personal data to anyone.": ("no_sharing_claim", True),
+    "We do not use cookies other than those strictly necessary.": ("no_tracking_claim", False),
+    "We do not share your data with third parties except our payment processor.": ("no_sharing_claim", False),
+    "We do not sell your personal data.": ("no_sharing_claim", False),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("sentence", list(CLAIMS))
+def test_x1_claims_only_unqualified(sentence):
+    field, present = CLAIMS[sentence]
+    f = getattr(analyse(f"{FILLER}\n{sentence}\n{FILLER}", "p.txt"), field)
+    assert f.present is present
+
+
+def test_data_items_from_collect_sentences_and_list_lines():
+    text = (
+        f"{FILLER}\nPersonal data we collect\nyour name\nyour account password, stored as a hash\n"
+        "We collect personal data such as your mobile number and date of birth.\n"
+        "Write to sales@example.test for bulk orders about our postal address.\n"
+    )
+    facts = analyse(text, "p.txt")
+    kinds = [d.kind for d in facts.data_items]
+    assert sorted(kinds) == ["date_of_birth", "name", "password", "phone"]
+    for d in facts.data_items:
+        e = d.evidence[0]
+        assert e.file == "p.txt" and e.start < e.end
+
+
+def test_rights_named_from_the_rights_passages():
+    text = f"{FILLER}\nYou can ask us to correct or erase your personal data by email to dpo@example.test."
+    assert [r.right for r in analyse(text, "p.txt").rights_named] == [
+        "correction",
+        "erasure",
+    ]
+    assert analyse(FILLER, "p.txt").rights_named == []
+
+
+def test_new_lists_are_none_when_not_english():
+    facts = analyse("यह गोपनीयता सूचना है। हम आपका नाम और ईमेल एकत्र करते हैं।", "p.txt")
+    assert facts.data_items is None and facts.rights_named is None

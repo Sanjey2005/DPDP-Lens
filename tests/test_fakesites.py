@@ -211,7 +211,8 @@ def test_check_list_covers_the_catalogue():
     others = ["K1", "K2", "R1", "B1", "S1", "X1", "X2"]
     assert list(CHECKS) == notice + consent + others
     rules = yaml.safe_load((REPO / "rules/ruleset.yaml").read_text(encoding="utf-8"))
-    assert {r["id"] for r in rules["rules"]} <= set(CHECKS)
+    # N5b reports N5 per right (unscored); the answer table holds N5 itself.
+    assert {r["id"] for r in rules["rules"]} <= set(CHECKS) | {"N5b"}
 
 
 @pytest.mark.parametrize("name", SITES)

@@ -9,7 +9,7 @@
 # tool:     set only where patterns mode disagrees with the expected answer (a known error).
 #           The real-policy test marks that case as an expected failure.
 # note:     why, where the answer is a judgement call.
-patterns_version: 0.2.0  # 0.2.0 (task 1.9): every expected answer above still holds
+patterns_version: 0.3.0  # 0.3.0 (task 1.10) adds X1 claims, data items, rights named; 0.2.0 (task 1.9): every expected answer above still holds
 
 policies:
   P1:

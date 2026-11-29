@@ -24,6 +24,7 @@ code { font: .9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .verdict-not-applicable { border-left-color: var(--na); }
 .id { color: var(--muted); font-weight: 600; margin-right: .25rem; }
 .tags { margin: 0 0 .5rem; display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.tag.serious { color: var(--fail); border-color: var(--fail); font-weight: 600; }
 .tag { font-size: .8rem; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 0 .4rem; }
 .verdict-pass .label { color: var(--pass); }
 .verdict-fail .label { color: var(--fail); }

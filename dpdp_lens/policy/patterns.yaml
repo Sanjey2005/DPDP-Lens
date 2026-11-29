@@ -5,7 +5,7 @@
 # the text. A part is found when one passage (a sentence) matches one of its `match` items.
 # A match item is a regex, or a list of regexes that must all match the same passage.
 # Regexes are Python `re`, case-insensitive. Write `\b` for word boundaries.
-version: 0.2.0  # 0.2.0: heading-and-list notices (N2, N3); means needed for N4, N5; erasure periods (R1)
+version: 0.3.0  # 0.3.0: no-tracking and no-sharing claims (X1), data items (X2), rights named (N5b); 0.2.0: heading-and-list notices (N2, N3); means needed for N4, N5; erasure periods (R1)
 
 checks:
   N2:
@@ -135,3 +135,41 @@ checks:
         match:
           - - \b(?:(?:data|security|personal\s+data|privacy)\s+breach\w*|breach\w*\s+of\s+(?:security|data|personal|your)|security\s+incidents?)\b
             - \b(?:notify|notifies|notified|notification|inform|informs|informed|intimat\w*|tell|alert)\b
+
+  # X1 (fusion with runtime): unqualified claims that contradict trackers. A sentence with
+  # "except", "unless", "only", "other than" and the like is a qualified claim, not counted.
+  X1t:
+    field: no_tracking_claim
+    title: Notice says the site uses no cookies, trackers or analytics
+    parts:
+      - name: no-tracking claim
+        match:
+          - ^(?!.*\b(?:except|unless|other\s+than|apart\s+from|save\s+for|without\s+your|but|only|essential|necessary)\b).*\bwe\s+(?:do\s+not|don't|never|will\s+not|won't|does\s+not)\s+(?:use|place|set|deploy|employ)\s+(?:any\s+)?(?:third[- ]party\s+)?(?:cookies|trackers?|tracking|analytics|advertising|web\s+beacons|pixels)\b
+
+  X1s:
+    field: no_sharing_claim
+    title: Notice says personal data is shared with no one
+    parts:
+      - name: no-sharing claim
+        match:
+          - ^(?!.*\b(?:except|unless|other\s+than|apart\s+from|save\s+for|without\s+your|but|only|affiliates?|subsidiar\w*|service\s+providers?|processors?|partners?|law|legal\w*|required)\b).*\bwe\s+(?:do\s+not|don't|never|will\s+not|won't|does\s+not)\s+(?:[\w,]+\s+){0,3}?(?:share|disclose|transfer)\b.{0,120}?\b(?:anyone|any\s+(?:one|third|other)|third[- ]part(?:y|ies)|others)\b
+
+# Kinds of data the notice lists (X2), named as the form fields are (facts.Form.personal_fields).
+# Read from the sentences that prove N2's first part, and from short list lines (at most
+# LIST_LINE_WORDS words), so "your account password, stored only as a hash" counts.
+data_items:
+  email: \be-?mail\b
+  aadhaar: \baa?dh?aa?r\b
+  pan: \bpan\b(?![- ]india)|\bpermanent\s+account\s+number\b
+  date_of_birth: \bdate\s+of\s+birth\b|\bbirth\s*date\b|\bdob\b
+  phone: \b(?:phone|mobile|telephone)\b|\bcontact\s+(?:no|number)\b
+  address: \b(?:postal|home|residential|delivery|billing|shipping|mailing|physical)\s+address\b|^\W*(?:your\s+)?address\b
+  name: (?<!user\s)(?<!company\s)(?<!domain\s)(?<!file\s)\b(?:full\s+|first\s+|last\s+)?names?\b
+  password: \bpasswords?\b
+
+# Rights named in the passages that prove N5 (reported by N5b, unscored).
+rights_named:
+  access: \baccess\b|\bsummary\s+of\s+(?:your\s+)?personal\s+data\b|\bcopy\s+of\s+(?:your\s+)?(?:personal\s+)?(?:data|information)\b
+  correction: \b(?:correct\w*|rectif\w*|updat\w*|complet\w*|amend\w*)\b
+  erasure: \b(?:eras\w*|delet\w*)\b
+  nomination: \bnominat\w*\b

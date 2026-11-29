@@ -52,10 +52,26 @@ def test_facts_schema_version_is_pinned():
 
 def test_shipped_ruleset_loads():
     rs = load_rules()
-    assert rs.version == "0.2.0"
-    notice = [f"N{i}" for i in range(1, 10)]
+    assert rs.version == "0.3.0"
+    notice = ["N1", "N2", "N3", "N4", "N5", "N5b", "N6", "N7", "N8", "N9"]
     rest = ["C1", "C2", "C3", "C3b", "C4", "C5", "C6", "K1", "K2", "R1", "B1", "S1"]
-    assert [r.id for r in rs.rules] == notice + rest
+    assert [r.id for r in rs.rules] == notice + rest + ["X1", "X2"]
+
+
+def test_weights_follow_the_published_formula():
+    """1, plus 1 for class A (observed directly), plus 1 for stated in the law."""
+    for r in load_rules().rules:
+        if r.scored:
+            want = 1 + (r.check_class == "A") + (r.basis == "stated in the law")
+            assert r.weight == want, r.id
+            assert r.weight_reason.count("1") == want, r.id
+        else:
+            assert r.weight == 0 and not r.serious, r.id
+
+
+def test_serious_rules_are_the_class_a_scored_gaps():
+    serious = {r.id for r in load_rules().rules if r.serious}
+    assert serious == {"N1", "C2", "C4", "C5"}
 
 
 def test_every_quote_is_verbatim_from_the_legal_reading():
@@ -78,6 +94,7 @@ def good_rule(**over):
         "class": "A",
         "scored": True,
         "weight": 1,
+        "weight_reason": "r",
         "sources": ["runtime"],
         "pass_if": {"path": "runtime.trackers_before_action", "op": "empty"},
         "fix": "Remove {runtime.trackers_before_action.host}.",
@@ -139,7 +156,41 @@ def test_good_rule_loads(tmp_path):
                 "fix": "f",
                 "pass_if": {"path": "consent.banner_found", "op": "empty"},
             },
-            "empty/not_empty need a list",
+            "other ops a list",
+        ),
+        ({"weight_reason": None}, "needs a weight_reason"),
+        ({"scored": False, "weight": 0, "serious": True}, "weight_reason"),
+        (
+            {"scored": False, "weight": 0, "weight_reason": None, "serious": True},
+            "only a scored rule can be serious",
+        ),
+        (
+            {
+                "pass_if": {
+                    "path": "runtime.trackers_before_action.host",
+                    "op": "subset",
+                }
+            },
+            "of goes with op subset",
+        ),
+        (
+            {
+                "pass_if": {
+                    "path": "runtime.trackers_before_action.host",
+                    "op": "contains",
+                }
+            },
+            "value goes with op eq, le or contains",
+        ),
+        (
+            {
+                "pass_if": {
+                    "path": "runtime.trackers_before_action.host",
+                    "op": "subset",
+                    "of": "runtime.trackerz.host",
+                }
+            },
+            "unknown fact path",
         ),
     ],
 )

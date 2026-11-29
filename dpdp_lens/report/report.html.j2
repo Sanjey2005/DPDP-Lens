@@ -12,9 +12,11 @@
   <h3><span class="id">{{ c.id }}</span> {{ c.title }}</h3>
   <p class="tags">
     <strong class="label">{{ verdict_label(c) }}</strong>
+    {%- if c.serious and c.verdict == "fail" %}<span class="tag serious">Serious gap</span>{% endif %}
     <span class="tag">Basis: {{ c.basis }}</span>
+    {%- if c.legal %}<span class="tag">{{ c.legal | join("; ") }}</span>{% endif %}
     <span class="tag">{{ "Class A: observed directly" if c.check_class == "A" else "Class B: read from text or a judgement, check by hand" }}</span>
-    <span class="tag">{{ "Weight " ~ c.weight if c.scored else "Indicator, not scored" }}</span>
+    <span class="tag">{{ "Weight " ~ ("%g" | format(c.weight)) if c.scored else "Indicator, not scored" }}</span>
     <span class="tag">Rule version {{ c.rule_version }}</span>
   </p>
   {%- if c.fix %}
@@ -34,10 +36,12 @@
         <figure><img src="{{ e.href }}" alt="Screenshot {{ e.href }}"><figcaption><code>{{ e.href }}</code></figcaption></figure>
         {%- else %}
         {%- if e.href %}<a href="{{ e.href }}"><code>{{ e.href }}</code></a>
-        {%- else %}<code>{{ e.ref.file }}</code> <span class="note">(not linked: not a plain path inside the evidence folder)</span>
+        {%- else %}<code>{{ e.ref.file }}</code> <span class="note">(not linked: not a file in this scan folder)</span>
         {%- endif %}
+        {%- if e.kind %} <span class="note">{{ e.kind }}</span>{% endif %}
         {%- endif %}
         {%- if e.ref.request_id is not none %} · request <code>{{ e.ref.request_id }}</code>{% endif %}
+        {%- if e.request %} <code>{{ e.request.method }} {{ e.request.url }}</code>{% endif %}
         {%- if e.ref.start is not none %} · characters {{ e.ref.start }}–{{ e.ref.end }}{% endif %}
         {%- if e.quote is not none %}
         <blockquote>{{ e.quote }}</blockquote>
