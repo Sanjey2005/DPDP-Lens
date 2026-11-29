@@ -21,10 +21,11 @@ Every action on the platform adds one row to `audit_log`: when, who (`actor_user
 | `report-viewed` | a report is sent | target: the scan id |
 | `evidence-viewed` | an evidence file is sent | target: the scan id; `name`: the file name, e.g. `runtime.json` |
 | `purge` | a scan is deleted by its owner, or `dpdp purge` runs | `scope`: `scan` (target: its id) or `evidence` (`rows`, `files`) |
+| `purge-refused` | the owner tries to delete a running scan (409) | target: the scan id; `reason`: `running` |
 
 A new action means adding it to `ACTIONS` in `audit_log.py` and to this table; `record` refuses any other word.
 
-**Purge.** The owner deletes a scan with `DELETE /api/scans/{id}` (signed in, anti-forgery token). Its pages, verdicts, job and evidence links go with it in the same transaction; another user's scan is "not found" (404) and stays. The evidence files are shared by sha256 between scans, so they are not deleted then. `uv run dpdp purge` (database from `DPDP_DATABASE_URL`, files from `--evidence-root`, else `DPDP_EVIDENCE_ROOT`, else `evidence`) deletes the evidence rows no scan links any more, then their files.
+**Purge.** The owner deletes a scan with `DELETE /api/scans/{id}` (signed in, anti-forgery token). Its pages, verdicts, job and evidence links go with it in the same transaction; another user's scan is "not found" (404) and stays. A running scan is refused (409) and kept: the scan row is locked (`FOR UPDATE`) while its status is checked, so a worker cannot start it between the check and the delete. A queued, finished or failed scan can be deleted. The evidence files are shared by sha256 between scans, so they are not deleted then. `uv run dpdp purge` (database from `DPDP_DATABASE_URL`, files from `--evidence-root`, else `DPDP_EVIDENCE_ROOT`, else `evidence`) deletes the evidence rows no scan links any more, then their files.
 
 ## Why it is built this way
 

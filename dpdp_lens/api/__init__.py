@@ -188,17 +188,28 @@ def create_app(
         The evidence files stay until ``dpdp purge``, which removes those no scan links.
         """
         with engine(request).begin() as c:
-            deleted = c.execute(
-                text("DELETE FROM scans WHERE id = :s AND user_id = :u RETURNING id"),
+            # Locked, so a worker cannot start the scan between this check and the delete.
+            status = c.execute(
+                text(
+                    "SELECT status FROM scans WHERE id = :s AND user_id = :u FOR UPDATE"
+                ),
                 {"s": scan_id, "u": user["id"]},
             ).scalar()
-            if deleted:
+            if status is None:
+                not_found(c, request, user, scan_id, "delete")
+            elif status == "running":
+                log(c, request, "purge-refused", actor=user["id"],
+                    target=str(scan_id), reason="running")  # fmt: skip
+            else:
+                c.execute(text("DELETE FROM scans WHERE id = :s"), {"s": scan_id})
                 log(c, request, "purge", actor=user["id"], target=str(scan_id),
                     scope="scan")  # fmt: skip
-            else:
-                not_found(c, request, user, scan_id, "delete")
-        if not deleted:
+        if status is None:
             raise HTTPException(404, NOT_FOUND)
+        if status == "running":
+            raise HTTPException(
+                409, "the scan is running; try again when it has finished"
+            )
         return {"id": str(scan_id), "deleted": True}
 
     @app.get("/api/scans/{scan_id}/evidence/{name:path}")

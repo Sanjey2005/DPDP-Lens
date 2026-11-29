@@ -15,7 +15,7 @@ Files: `dpdp_lens/api/__init__.py` (app and scan routes), `dpdp_lens/api/auth.py
 | `GET /api/scans/{id}` | status, score, coverage, failure reason, times | signed in, owner |
 | `GET /api/scans/{id}/report` | the stored `report.json` | signed in, owner |
 | `GET /api/scans/{id}/evidence/{name}` | one evidence file of that scan | signed in, owner |
-| `DELETE /api/scans/{id}` | purge my scan (task 2.4; evidence files go with `dpdp purge`) | signed in, owner, token |
+| `DELETE /api/scans/{id}` | purge my scan; 409 while it is running (task 2.4; evidence files go with `dpdp purge`) | signed in, owner, token |
 | `GET /api/aggregates` | verdict counts per check over finished study scans | signed in |
 
 Run it: `uv run alembic upgrade head`, then `uv run dpdp serve` (127.0.0.1:8000; database from `DPDP_DATABASE_URL`, evidence from `DPDP_EVIDENCE_ROOT`, default `evidence`), or `docker compose up -d db api` (run `touch data/deny-list.txt` first: compose mounts only that file and will not create it). The owner makes an invite with `uv run dpdp invite create`; it prints the code once.

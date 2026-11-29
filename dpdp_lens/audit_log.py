@@ -27,6 +27,7 @@ ACTIONS = frozenset(
         "report-viewed",  # target: the scan id
         "evidence-viewed",  # target: the scan id; detail.name: the evidence file name
         "purge",  # detail.scope: scan (target: its id) or evidence (detail.rows, .files)
+        "purge-refused",  # a running scan cannot be deleted; detail.reason: running
     }
 )
 

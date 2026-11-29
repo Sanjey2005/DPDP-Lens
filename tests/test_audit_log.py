@@ -4,8 +4,11 @@ Runs on a throwaway database (``postgres_url``) and FastAPI's test client; no re
 """
 
 import hashlib
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from test_api import PASSWORD, SHA, client, invite, sign_in, sign_up, sql, submit
 
@@ -194,6 +197,7 @@ def test_report_and_evidence_views_and_other_users_scans_are_logged(app):
 def test_the_owner_purges_a_scan_and_another_user_cannot(app):
     a, b = sign_up(app, "a@example.test"), sign_up(app, "b@example.test")
     scan = submit(a).json()["id"]
+    assert sql(app, "SELECT status FROM scans")[0][0] == "queued"  # queued: deletable
     assert b.delete(f"/api/scans/{scan}").status_code == 404
     assert sql(app, "SELECT count(*) FROM scans")[0][0] == 1
     a.headers[CSRF_HEADER] = "forged"
@@ -207,6 +211,34 @@ def test_the_owner_purges_a_scan_and_another_user_cannot(app):
     assert purge["target"] == scan and purge["detail"] == {"scope": "scan"}
     assert purge["actor_user_id"] == user_id(app, "a@example.test")
     assert a.delete(f"/api/scans/{scan}").status_code == 404  # gone
+
+
+def test_a_running_scan_cannot_be_deleted(app):
+    a = sign_up(app, "a@example.test")
+    scan = submit(a).json()["id"]
+    sql(app, "UPDATE scans SET status = 'running'")
+    r = a.delete(f"/api/scans/{scan}")
+    assert r.status_code == 409 and "running" in r.json()["detail"]
+    assert sql(app, "SELECT count(*) FROM scans")[0][0] == 1
+    assert sql(app, "SELECT count(*) FROM jobs")[0][0] == 1
+    (refused,) = log(app, "purge-refused")
+    assert refused["target"] == scan and refused["detail"] == {"reason": "running"}
+    assert log(app, "purge") == []
+
+
+def test_a_scan_started_during_the_delete_is_kept(app):
+    """The delete waits on the scan row's lock, then sees the committed 'running'."""
+    a = sign_up(app, "a@example.test")
+    scan = submit(a).json()["id"]
+    with ThreadPoolExecutor(1) as pool, app.state.engine.connect() as worker:
+        tx = worker.begin()
+        worker.execute(text("UPDATE scans SET status = 'running'"))  # holds the lock
+        pending = pool.submit(a.delete, f"/api/scans/{scan}")
+        time.sleep(0.5)
+        assert not pending.done()  # blocked on the row lock
+        tx.commit()
+        assert pending.result(timeout=10).status_code == 409
+    assert sql(app, "SELECT count(*) FROM scans")[0][0] == 1
 
 
 def test_dpdp_purge_keeps_evidence_another_scan_still_links(
