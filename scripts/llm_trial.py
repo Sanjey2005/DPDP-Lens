@@ -47,9 +47,9 @@ def main(argv=None):
         for m, client in clients.items():  # models take turns: each has its own limits
             print(f"{pid} {m}", flush=True)
             answers = llm.ask(client, text)
-            for part in llm.chunks(text):
-                path = client.store / f"{llm._key(client.name, part)}.json"
-                tokens[m] += json.loads(path.read_text())["tokens"]
+            parts = llm.chunks(text)
+            for i, part in enumerate(parts, 1):  # stored by ask(): no new request
+                tokens[m] += llm.reply_for(client, part, i, len(parts))["tokens"]
             for cid, a in answers.items():
                 g = (
                     None

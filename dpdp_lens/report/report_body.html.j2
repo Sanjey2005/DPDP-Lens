@@ -105,6 +105,13 @@
     <dt>Rule set version</dt><dd>{{ report.ruleset_version }}</dd>
     <dt>Report schema</dt><dd>{{ report.report_schema_version }}</dd>
     <dt>Facts schema</dt><dd>{{ report.facts_schema_version }}</dd>
+    {%- if report.policy_mode is defined %}
+    <dt>Policy mode</dt><dd>{{ report.policy_mode }}
+      {%- if report.policy_model is defined and report.policy_model %} ({{ report.policy_model }}){% endif %}</dd>
+    {%- if report.policy_note is defined and report.policy_note %}
+    <dt>Policy note</dt><dd>{{ report.policy_note }}</dd>
+    {%- endif %}
+    {%- endif %}
   </dl>
   <p>DPDP-Lens flags gaps for a person to review. It does not certify compliance and is not legal advice.</p>
 </footer>

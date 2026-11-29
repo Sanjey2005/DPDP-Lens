@@ -3,16 +3,20 @@
 ``ask(client, text)`` asks the model, once per chunk of the saved policy text, whether each
 policy check is present, with verbatim quotes. Only that public policy text is ever sent:
 no evidence, cookies, URLs or site names. Every reply is stored with the model name in a
-git-ignored folder and reused, keyed on (model, prompt version, checks, chunk hash), so a
-pass over many policies can stop (rate limit, daily budget, no network) and resume.
+git-ignored folder and reused, keyed on everything that shapes the reply (model, endpoint
+host, system prompt, user prompt with the checks and the chunk, request options), so a pass
+over many policies can stop (rate limit, daily budget, no network) and resume.
 
 Settings (environment): ``DPDP_LLM_PROVIDER`` groq | ollama; ``DPDP_LLM_MODEL`` overrides the
 pinned model; ``DPDP_LLM_URL`` overrides the endpoint; ``DPDP_LLM_STORE`` the reply folder;
 ``DPDP_LLM_DAILY_TOKENS`` the Groq budget per model and UTC day. The Groq key is
-``GROQ_API_KEY``, from the environment or else the repository's ``.env``. It is never logged.
+``GROQ_API_KEY``, from the environment or else the repository's ``.env``. It is never logged,
+and it is sent only to ``KEY_ORIGIN`` (https://api.groq.com), never after a redirect.
 """
 
+import fcntl
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -22,10 +26,12 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).parents[2]
 ENV_FILE = ROOT / ".env"
 STORE = ROOT / "results" / "raw" / "llm"
+KEY_ORIGIN = "https://api.groq.com"  # the only place the Groq key is ever sent
 
 # Pinned by the trial on 5 policies (docs/how-it-works/llm-modes.md). Part of the freeze.
 GROQ_MODEL = "qwen/qwen3.8-27b"
@@ -96,6 +102,30 @@ class Unavailable(Exception):
     """The model cannot answer now: no key, no network, rate limit, budget, bad reply."""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: urllib would copy the Authorization header to the new host.
+    The 3xx then comes back as an HTTPError."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _origin(url: str) -> str:
+    u = urlsplit(url)
+    return f"{u.scheme}://{u.netloc}"
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` so a reader never sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, "utf-8")
+    os.replace(tmp, path)
+
+
 @dataclass(frozen=True)
 class Answer:
     present: bool
@@ -149,7 +179,7 @@ class Client:
             if provider == "groq"
             else "http://127.0.0.1:11434/api/chat"
         )
-        self.key = key
+        self.key = key if provider == "groq" else None  # Ollama never gets a key
         self.store = Path(store or STORE)
         self.daily_tokens = daily_tokens
         self.calls = 0  # requests sent (tests and the trial count them)
@@ -157,17 +187,29 @@ class Client:
 
     @classmethod
     def from_settings(cls) -> "Client":
+        """The client the settings describe; Unavailable when they are wrong."""
         provider = os.environ.get("DPDP_LLM_PROVIDER", "groq")
+        if provider not in ("groq", "ollama"):
+            raise Unavailable(f"DPDP_LLM_PROVIDER {provider!r} is not groq or ollama")
+        url = os.environ.get("DPDP_LLM_URL") or None
+        if url and not (
+            urlsplit(url).scheme in ("http", "https") and urlsplit(url).hostname
+        ):
+            raise Unavailable("DPDP_LLM_URL is not an http(s) address")
+        try:
+            daily = int(os.environ.get("DPDP_LLM_DAILY_TOKENS", DAILY_TOKENS))
+        except ValueError:
+            raise Unavailable("DPDP_LLM_DAILY_TOKENS is not a whole number") from None
         key = api_key() if provider == "groq" else None
         if provider == "groq" and not key:
             raise Unavailable("no GROQ_API_KEY in the environment or .env")
         return cls(
             provider,
             model=os.environ.get("DPDP_LLM_MODEL") or None,
-            url=os.environ.get("DPDP_LLM_URL") or None,
+            url=url,
             key=key,
             store=os.environ.get("DPDP_LLM_STORE") or None,
-            daily_tokens=int(os.environ.get("DPDP_LLM_DAILY_TOKENS", DAILY_TOKENS)),
+            daily_tokens=daily,
         )
 
     @property
@@ -182,14 +224,26 @@ class Client:
     def _request(self, url, payload=None) -> dict:
         headers = {"Content-Type": "application/json", "User-Agent": "dpdp-lens"}
         if self.key:
+            if _origin(url) != KEY_ORIGIN:
+                raise Unavailable(
+                    f"the Groq key is sent only to {KEY_ORIGIN}, not {_origin(url)}"
+                )
             headers["Authorization"] = f"Bearer {self.key}"
         data = None if payload is None else json.dumps(payload).encode()
         for attempt in range(RETRIES):
-            req = urllib.request.Request(url, data=data, headers=headers)
             try:
-                with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-                    return json.load(r)
+                req = urllib.request.Request(url, data=data, headers=headers)
+                with OPENER.open(req, timeout=TIMEOUT) as r:
+                    body = json.load(r)
+                if isinstance(body, dict):
+                    return body
+                raise Unavailable(f"{self.provider} reply is not a JSON object")
             except urllib.error.HTTPError as e:
+                if 300 <= e.code < 400:
+                    raise Unavailable(
+                        f"{self.provider} answered with a redirect (HTTP {e.code}); "
+                        "redirects are refused"
+                    ) from None
                 if e.code != 429 and e.code < 500:
                     try:  # the server's own reason, e.g. a model that was withdrawn
                         err = json.load(e)["error"]
@@ -211,10 +265,12 @@ class Client:
                         f"{self.provider} rate limit: retry in {wait:.0f} s"
                     ) from None
                 self.sleep(wait)
-            except (urllib.error.URLError, TimeoutError, OSError) as e:
+            except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
                 raise Unavailable(
                     f"cannot reach {self.provider}: {getattr(e, 'reason', e)}"
                 ) from None
+            except ValueError:  # a 200 that is not JSON, or a bad address
+                raise Unavailable(f"{self.provider} reply is not JSON") from None
         raise Unavailable(f"{self.provider} still busy after {RETRIES} tries")
 
     def _check_pin(self):
@@ -237,6 +293,20 @@ class Client:
             )
         self.checked = True
 
+    def options(self) -> dict:
+        """Everything in a request but the messages; part of the store key."""
+        if self.provider == "groq":
+            extra = next((v for k, v in EXTRA.items() if self.model.startswith(k)), {})
+            return {
+                "model": self.model, "temperature": 0,
+                "max_completion_tokens": MAX_REPLY_TOKENS,
+                "response_format": {"type": "json_object"}, **extra,
+            }  # fmt: skip
+        return {
+            "model": self.model, "stream": False, "format": SCHEMA, "think": False,
+            "options": {"temperature": 0, "num_ctx": 8192, "num_predict": MAX_REPLY_TOKENS},
+        }  # fmt: skip
+
     def chat(self, prompt: str) -> tuple[str, int, dict]:
         """(reply text, tokens used, metadata) for one prompt; raises Unavailable."""
         messages = [
@@ -245,64 +315,60 @@ class Client:
         ]
         self._check_pin()
         self.calls += 1
+        r = self._request(self.url, {"messages": messages, **self.options()})
         if self.provider == "groq":
-            extra = next((v for k, v in EXTRA.items() if self.model.startswith(k)), {})
-            r = self._request(self.url, {
-                "model": self.model, "messages": messages, "temperature": 0,
-                "max_completion_tokens": MAX_REPLY_TOKENS,
-                "response_format": {"type": "json_object"}, **extra,
-            })  # fmt: skip
             try:
                 choice = r["choices"][0]
                 return (
-                    choice["message"].get("content") or "",
+                    str(choice["message"].get("content") or ""),
                     # a refused reply has no usage: count the most it could have used
                     int(r.get("usage", {}).get("total_tokens", estimate(prompt))),
                     {"finish_reason": choice.get("finish_reason"),
                      "served_model": r.get("model"),
                      "system_fingerprint": r.get("system_fingerprint")},
                 )  # fmt: skip
-            except (KeyError, IndexError, TypeError):
+            except (KeyError, IndexError, TypeError, ValueError, AttributeError):
                 raise Unavailable("groq reply has no message") from None
-        r = self._request(self.url, {
-            "model": self.model, "messages": messages, "stream": False, "format": SCHEMA,
-            "think": False,
-            "options": {"temperature": 0, "num_ctx": 8192, "num_predict": MAX_REPLY_TOKENS},
-        })  # fmt: skip
         try:
             return (
-                r["message"]["content"],
+                str(r["message"]["content"]),
                 int(r.get("prompt_eval_count", 0)) + int(r.get("eval_count", 0)),
                 {"finish_reason": r.get("done_reason"), "served_model": r.get("model")},
             )
-        except (KeyError, TypeError):
+        except (KeyError, TypeError, ValueError):
             raise Unavailable("ollama reply has no message") from None
 
     # --- the daily budget (Groq only: Ollama is local and free) ---
 
-    def _budget(self) -> tuple[Path, dict, str]:
-        path = self.store / "budget.json"
-        data = json.loads(path.read_text("utf-8")) if path.is_file() else {}
-        return path, data, datetime.now(UTC).date().isoformat()
-
     def spend(self, estimate: int = 0, used: int | None = None) -> None:
-        """Before a call: refuse if ``estimate`` would pass today's budget. After: add ``used``."""
+        """Before a call: refuse if ``estimate`` would pass today's budget. After: add ``used``.
+
+        Read, check and write happen under a lock, so two processes never lose a count.
+        """
         if self.provider != "groq":
             return
-        path, data, day = self._budget()
-        today = data.setdefault(day, {})
-        spent = today.get(self.model, 0)
-        if used is None:
-            if spent + estimate > self.daily_tokens:
-                raise Unavailable(
-                    f"daily token budget reached ({spent} of {self.daily_tokens} "
-                    f"for {self.model}; resets at 00:00 UTC)"
-                )
-            return
-        today[self.model] = spent + used
+        path, day = self.store / "budget.json", datetime.now(UTC).date().isoformat()
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Only today is kept: older days are dropped.
-        path.write_text(json.dumps({day: today}, indent=1), "utf-8")
+        with open(self.store / "budget.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                data = json.loads(path.read_text("utf-8")) if path.is_file() else {}
+                today = dict(data.get(day, {}))
+                spent = int(today.get(self.model, 0))
+            except (ValueError, TypeError, AttributeError, OSError):
+                raise Unavailable(
+                    f"the token budget file {path.name} is unreadable"
+                ) from None
+            if used is None:
+                if spent + estimate > self.daily_tokens:
+                    raise Unavailable(
+                        f"daily token budget reached ({spent} of {self.daily_tokens} "
+                        f"for {self.model}; resets at 00:00 UTC)"
+                    )
+                return
+            today[self.model] = spent + used
+            # Only today is kept: older days are dropped.
+            write_atomic(path, json.dumps({day: today}, indent=1))
 
 
 def chunks(text: str, size: int | None = None) -> list[str]:
@@ -360,30 +426,48 @@ def parse(reply: str) -> dict[str, Answer | None]:
     return out
 
 
-def _key(model: str, chunk: str) -> str:
-    text_sha = hashlib.sha256(chunk.encode()).hexdigest()
-    return hashlib.sha256(
-        json.dumps([model, PROMPT_VERSION, list(CHECKS), text_sha]).encode()
-    ).hexdigest()
+def _sha(s: str) -> str:
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def store_key(client: Client, user_prompt: str) -> str:
+    """The store key: everything that shapes the reply. The user prompt holds the check
+    wording, the part number and the chunk; a change to any of them asks again."""
+    host = urlsplit(client.url).netloc
+    parts = [client.name, host, PROMPT_VERSION, _sha(SYSTEM), _sha(user_prompt),
+             client.options()]  # fmt: skip
+    return _sha(json.dumps(parts, sort_keys=True))
+
+
+def _stored(path: Path) -> dict | None:
+    """A stored reply, or None when there is none or it is unreadable (then asked again)."""
+    try:
+        record = json.loads(path.read_text("utf-8"))
+        return record if isinstance(record.get("reply"), str) else None
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def reply_for(client: Client, chunk: str, part: int, parts: int) -> dict:
-    """The stored reply for this chunk, or a new one (stored before it is returned)."""
-    path = client.store / f"{_key(client.name, chunk)}.json"
-    if path.is_file():
-        return json.loads(path.read_text("utf-8"))
+    """The stored reply for this chunk, or a new one. A reply cut off by the length limit,
+    or empty, is used for this run but not stored, so the next run asks again."""
     p = prompt(chunk, part, parts)
+    path = client.store / f"{store_key(client, p)}.json"
+    if (record := _stored(path)) is not None:
+        return record
     client.spend(estimate=estimate(p))
     content, tokens, meta = client.chat(p)
     client.spend(used=tokens)
     record = {
-        "model": client.name, "prompt_version": PROMPT_VERSION, "checks": list(CHECKS),
-        "text_sha256": hashlib.sha256(chunk.encode()).hexdigest(), "part": [part, parts],
+        "model": client.name, "host": urlsplit(client.url).netloc,
+        "prompt_version": PROMPT_VERSION, "system_sha256": _sha(SYSTEM),
+        "prompt_sha256": _sha(p), "options": client.options(), "checks": list(CHECKS),
+        "text_sha256": _sha(chunk), "part": [part, parts],
         "at": datetime.now(UTC).isoformat(timespec="seconds"), "tokens": tokens,
         "reply": content, **meta,
     }  # fmt: skip
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=1, ensure_ascii=False), "utf-8")
+    if content.strip() and meta.get("finish_reason") != "length":
+        write_atomic(path, json.dumps(record, indent=1, ensure_ascii=False))
     return record
 
 

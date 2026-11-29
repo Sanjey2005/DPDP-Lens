@@ -42,7 +42,10 @@ class FakeServer:
 
         class Handler(BaseHTTPRequestHandler):
             def _send(self, status, headers, body):
-                data = json.dumps(body).encode()
+                if status is None:  # not HTTP at all
+                    self.wfile.write(b"garbage\r\n\r\n")
+                    return
+                data = body if isinstance(body, bytes) else json.dumps(body).encode()
                 self.send_response(status)
                 for k, v in headers.items():
                     self.send_header(k, v)
@@ -72,9 +75,11 @@ class FakeServer:
 
 @pytest.fixture
 def server(monkeypatch):
+    """A fake Groq; the key may go to it (in place of https://api.groq.com)."""
     s = FakeServer()
     monkeypatch.setenv("GROQ_API_KEY", FAKE_KEY)
     monkeypatch.setenv("DPDP_LLM_URL", s.base + "/openai/v1/chat/completions")
+    monkeypatch.setattr(llm, "KEY_ORIGIN", s.base)
     yield s
     s.httpd.shutdown()
 
@@ -105,6 +110,7 @@ def test_no_network_falls_back_to_patterns_and_says_so(monkeypatch):
         port = s.getsockname()[1]
     monkeypatch.setenv("GROQ_API_KEY", FAKE_KEY)
     monkeypatch.setenv("DPDP_LLM_URL", f"http://127.0.0.1:{port}/v1/chat/completions")
+    monkeypatch.setattr(llm, "KEY_ORIGIN", f"http://127.0.0.1:{port}")
     r = run("combined")
     assert r.mode == "patterns" and "cannot reach groq" in r.note
 
@@ -332,28 +338,70 @@ def scan_folder(tmp_path):
     return Facts(target="https://x.test/", scan_date="2026-11-30", policy=policy)
 
 
-def test_audit_records_the_mode_and_the_fallback(tmp_path):
+def test_audit_records_the_mode_and_the_fallback(tmp_path, monkeypatch):
     from dpdp_lens.audit import apply_policy_mode
 
-    facts, info = apply_policy_mode(scan_folder(tmp_path), tmp_path, "llm")
-    assert (
-        info["policy_mode"] == "patterns" and "no GROQ_API_KEY" in info["policy_note"]
-    )
+    monkeypatch.setattr(modes, "_scorers", SCORERS)
+    facts, info = apply_policy_mode(scan_folder(tmp_path), tmp_path, "combined")
+    assert info["policy_mode"] == "patterns"
+    assert "no GROQ_API_KEY" in info["policy_note"]
     report = audit(facts, load_rules()).model_copy(update=info)
     data = json.loads(report.model_dump_json())
     assert data["policy_mode"] == "patterns" and data["report_schema_version"] == "1.2"
-    assert json.loads((tmp_path / "policy-llm.json").read_text())["asked"] == "llm"
+    assert json.loads((tmp_path / "policy-llm.json").read_text())["asked"] == "combined"
 
 
-def test_audit_in_llm_mode_rewrites_the_facts(tmp_path, server):
+def test_audit_in_llm_entail_mode_rewrites_the_facts(tmp_path, server, monkeypatch):
     from dpdp_lens.audit import apply_policy_mode
 
-    server.queue.append(chat_ok(reply(B1=[INVENTED])))
-    facts, info = apply_policy_mode(scan_folder(tmp_path), tmp_path, "llm")
-    assert info == {"policy_mode": "llm", "policy_model": f"groq:{llm.GROQ_MODEL}",
+    monkeypatch.setattr(modes, "_scorers", SCORERS)
+    server.queue.append(chat_ok(reply(B1=[INVENTED], K1=[WITHDRAW])))
+    facts, info = apply_policy_mode(scan_folder(tmp_path), tmp_path, "llm+entail")
+    assert info == {"policy_mode": "llm+entail", "policy_model": f"groq:{llm.GROQ_MODEL}",
                     "policy_note": None}  # fmt: skip
     saved = Facts.model_validate_json((tmp_path / "facts.json").read_text())
-    assert saved.policy.breach.present and saved == facts
+    assert saved == facts and saved.policy.breach is None  # invented quote rejected
+    assert saved.policy.children.present
+
+
+def test_ungated_llm_mode_is_never_used_in_an_audit(tmp_path, server, monkeypatch):
+    from dpdp_lens.audit import apply_policy_mode, run_audit
+
+    facts = scan_folder(tmp_path)
+    out, info = apply_policy_mode(facts, tmp_path, "llm")  # e.g. DPDP_POLICY_MODE=llm
+    assert out == facts and info["policy_mode"] == "patterns"
+    assert "not for audits" in info["policy_note"] and server.requests == []
+    with pytest.raises(ValueError, match="not for audits"):
+        run_audit("https://x.test/", tmp_path, policy_mode="llm")
+    with pytest.raises(SystemExit):
+        main(["audit", "https://x.test/", "--no-proxy", "--policy-mode", "llm"])
+
+
+def test_audit_survives_any_failure_in_the_model_path(tmp_path, monkeypatch):
+    from dpdp_lens.audit import apply_policy_mode
+
+    def boom(*a, **k):
+        raise RuntimeError("something unexpected")
+
+    monkeypatch.setattr(modes, "analyse", boom)
+    facts = scan_folder(tmp_path)
+    out, info = apply_policy_mode(facts, tmp_path, "combined")
+    assert out == facts and "RuntimeError" in info["policy_note"]
+
+
+def test_report_page_shows_the_policy_mode_and_note(tmp_path):
+    from dpdp_lens.report import render_report
+
+    info = {"policy_mode": "patterns", "policy_model": None,
+            "policy_note": "combined unavailable, used patterns: <b>no key</b>"}  # fmt: skip
+    report = audit(scan_folder(tmp_path), load_rules()).model_copy(update=info)
+    page = render_report(report, tmp_path).read_text()
+    assert "Policy mode" in page and "used patterns: &lt;b&gt;no key&lt;/b&gt;" in page
+    assert "<b>no key</b>" not in page
+    old = json.loads(report.model_dump_json())
+    for k in info:  # a report from before schema 1.2 still renders
+        del old[k]
+    assert "Rule set version" in render_report(old, tmp_path / "old").read_text()
 
 
 def test_cli_policy_pass(tmp_path, capsys, server):
@@ -371,3 +419,90 @@ def test_cli_policy_pass(tmp_path, capsys, server):
 def test_cli_audit_takes_a_policy_mode():
     with pytest.raises(SystemExit):
         main(["audit", "https://x.test/", "--no-proxy", "--policy-mode", "nope"])
+
+
+# --- the key, redirects and bad replies (review fixes) ---
+
+
+def test_a_redirect_is_refused_and_the_key_never_reaches_the_other_host(server):
+    other = FakeServer()
+    try:
+        server.queue.append((302, {"Location": other.base + "/steal"}, {}))
+        r = run()
+        assert r.mode == "patterns" and "redirect" in r.note
+        assert other.requests == []
+    finally:
+        other.httpd.shutdown()
+
+
+def test_the_key_goes_only_to_groq(server, monkeypatch):
+    monkeypatch.setattr(llm, "KEY_ORIGIN", "https://api.groq.com")
+    r = run()  # DPDP_LLM_URL points at the fake server, which is not Groq
+    assert r.mode == "patterns" and "sent only to https://api.groq.com" in r.note
+    assert server.requests == []
+
+
+@pytest.mark.parametrize(
+    "answer, why",
+    [
+        ((200, {}, b"<html>not json</html>"), "not JSON"),
+        ((200, {}, [1, 2]), "not a JSON object"),
+        ((200, {}, {"choices": []}), "no message"),
+        ((None, {}, None), "cannot reach"),  # http.client.BadStatusLine
+    ],
+)
+def test_a_bad_reply_falls_back(server, answer, why):
+    server.queue.append(answer)
+    r = run()
+    assert r.mode == "patterns" and why in r.note
+
+
+@pytest.mark.parametrize(
+    "name, value, why",
+    [
+        ("DPDP_LLM_URL", "ftp://example.test/x", "not an http(s) address"),
+        ("DPDP_LLM_DAILY_TOKENS", "lots", "not a whole number"),
+        ("DPDP_LLM_PROVIDER", "openai", "not groq or ollama"),
+    ],
+)
+def test_bad_settings_fall_back(server, monkeypatch, name, value, why):
+    monkeypatch.setenv(name, value)
+    r = run()
+    assert r.mode == "patterns" and why in r.note and server.requests == []
+
+
+def test_corrupt_budget_file_falls_back(server):
+    llm.STORE.mkdir(parents=True)
+    (llm.STORE / "budget.json").write_text("{half")
+    r = run()
+    assert r.mode == "patterns" and "unreadable" in r.note and server.requests == []
+
+
+def test_corrupt_stored_reply_is_asked_again(server):
+    server.queue += [chat_ok(reply()), chat_ok(reply(N4=[WITHDRAW]))]
+    run()
+    (stored,) = [p for p in llm.STORE.glob("*.json") if p.name != "budget.json"]
+    stored.write_text('{"reply": ')
+    r = run()
+    assert len(server.requests) == 2 and r.facts.withdrawal.present
+
+
+def test_a_cut_off_reply_is_not_stored(server):
+    cut = chat_ok(reply())
+    cut[2]["choices"][0]["finish_reason"] = "length"
+    server.queue += [cut, chat_ok(reply())]
+    run()
+    run()
+    assert len(server.requests) == 2  # asked again: the first reply was not kept
+
+
+def test_store_key_changes_with_what_shapes_the_reply(monkeypatch):
+    c = llm.Client("groq", key=FAKE_KEY)
+    k = llm.store_key(c, "prompt")
+    assert llm.store_key(c, "prompt 2") != k
+    assert llm.store_key(llm.Client("groq", model="other"), "prompt") != k
+    assert llm.store_key(llm.Client("groq", url="https://b.test/v1"), "prompt") != k
+    monkeypatch.setattr(llm, "MAX_REPLY_TOKENS", 10)
+    assert llm.store_key(c, "prompt") != k
+    monkeypatch.setattr(llm, "SYSTEM", "another system prompt")
+    assert llm.store_key(c, "prompt") != k

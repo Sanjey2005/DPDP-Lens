@@ -260,9 +260,10 @@ def main(argv=None):
     proxy_options(run)
     run.add_argument(
         "--policy-mode",
-        choices=("patterns", "llm", "llm+entail", "combined"),
+        choices=("patterns", "llm+entail", "combined"),
         help="how the notice text is read (default: $DPDP_POLICY_MODE, else patterns); "
-        "without the model it falls back to patterns and says so",
+        "without the model it falls back to patterns and says so. The ungated llm "
+        "mode is for dpdp policy only",
     )
     run.add_argument(
         "--fail-on",

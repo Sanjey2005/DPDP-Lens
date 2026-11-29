@@ -253,7 +253,9 @@ def audit_job(url, out: Path, options: dict) -> None:
             )
             site = site.model_copy(update={"evidence": [EvidenceRef(file="site.json")]})
         options["site"] = site
-    run_audit(url, out, **options)
+    report = run_audit(url, out, **options)
+    if report.policy_note:
+        log.warning("policy: %s", report.policy_note)
 
 
 def _child(scan, url, out, options):

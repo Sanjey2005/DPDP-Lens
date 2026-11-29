@@ -88,14 +88,19 @@ def analyse(
     if base.language != "en":  # every check is already "cannot determine"
         return PolicyRun(base, mode, note="not English: the model was not asked")
     try:
-        if mode != "llm":
-            scorers = scorers or real_scorers()
-        client = client or llm.Client.from_settings()
-        answers = llm.ask(client, text)
+        return _with_model(text, evidence_file, mode, base, client, scorers)
     except llm.Unavailable as e:
-        return PolicyRun(
-            base, "patterns", note=f"{mode} unavailable, used patterns: {e}"
-        )
+        note = f"{mode} unavailable, used patterns: {e}"
+    except Exception as e:  # noqa: BLE001 - any failure here must still leave a report
+        note = f"{mode} failed, used patterns: {type(e).__name__}: {e}"[:500]
+    return PolicyRun(base, "patterns", note=note)
+
+
+def _with_model(text, evidence_file, mode, base, client, scorers) -> PolicyRun:
+    if mode != "llm":
+        scorers = scorers or real_scorers()
+    client = client or llm.Client.from_settings()
+    answers = llm.ask(client, text)
     update, detail = {}, {}
     for cid, a in answers.items():
         f = FIELD[cid]
