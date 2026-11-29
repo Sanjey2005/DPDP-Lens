@@ -41,7 +41,7 @@ The capstone must show four components: research, data analysis, software develo
 
 - One task, one branch. Add files by name; never `git add -A`.
 - Commits carry the user's git identity only. No Claude or Anthropic attribution anywhere.
-- Do not push, merge or open a pull request unless told.
+- Workers do not push, merge or open a pull request. The orchestrator merges checked work into `main` (see `ORCHESTRATOR.md`). Only the owner pushes.
 
 ## How to report back
 

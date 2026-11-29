@@ -1,11 +1,23 @@
 # DPDP-Lens Masterplan
 
-Version 1.2 · Sun 29 Nov 2026 · reviewed once by an independent reader, then updated with your answers · status: **approved by you on Sun 29 Nov 2026**
+Version 1.3 · Sun 29 Nov 2026 · status: **approved by you on Sun 29 Nov 2026**. Since approval, sections 2, 4 and 7 were corrected from the Phase 0 research; the scope and the tasks did not change.
 
 This is the one plan from today to the final day. Work through the tasks in order and tick them off.
 The scope is locked in section 3. New ideas go into `PARKED.md`, not into this file.
 
 Owners used below: **You** (Sanjey), **Team** (the other three members), **Claude** (a worker session, with the suggested model and effort).
+
+---
+
+## Where things stand
+
+Updated Sun 29 Nov 2026, evening. The orchestrator chat keeps this block current (see `ORCHESTRATOR.md`).
+
+- **On `main`, not pushed:** project skeleton (0.2), literature survey (0.3), legal reading part 1 (0.4).
+- **Phase 0 still open:** 0.5 legal reading part 2, 0.6 mentor update (You), 0.7 site sample, 0.8 threat model.
+- **Next:** finish Phase 0, then Phase 1 from task 1.1.
+- **Waiting on you:** 0.6; three real sites to use as the smoke test in task 1.3; a Groq key by Sun 6 Dec (3.6).
+- **GitHub:** holds the first commit only. You push at checkpoints. CI has not run there yet.
 
 ---
 
@@ -24,33 +36,37 @@ A tool that takes a website address, watches what the site really does, reads it
 
 ---
 
-## 2. What already exists, and how this can be the best of them
+## 2. What already exists, and what this project can honestly claim
 
-What I have read so far. Task 0.3 does the full survey.
+From the survey in `docs/literature.md` (task 0.3, done 29 Nov). Each source there is tagged with how much of it was read.
 
-| Existing work | What it does, as far as read | How much I read |
+| Existing work | What it does |
+|---|---|
+| ZTrust DPDPA Readiness Scanner | The closest tool. Captures cookies and requests before and after a simulated consent action, checks whether required policy language is present, maps findings to sections, and reads APK permissions and SDKs. Its own method page says the policy checks test whether language is "present", not whether it is correct. No accuracy figures, no published rule files or code. The free tier gives a score and grade; the full report is by quote. |
+| Captain Compliance cookie scanner | Paid. Runs six consent phases including "reject all" and names each tracker. Not specific to India. |
+| ComplyZero | Paid Indian suite with a free homepage cookie scanner. Also ran the largest Indian study: 6,000+ sites, cookies on first page load only, no validation, sampling not stated. |
+| APLiance (arXiv 2604.10832, preprint, Apr 2026) | Research tool. Checks policy text only against DPDP sections 1 to 7 with a hosted language model. Reports accuracy 0.95 on 25 policies; who labelled them is not described. Claims to be the first DPDP compliance checker. |
+| ASCI (top 50 sites), PwC (100 organisations) | Industry snapshots. Methods not stated. |
+| Research under GDPR and US law | Banner against behaviour (Matte et al. 2020; Bouhoula et al. 2024, with precision and recall per check on 500 hand-labelled sites). Policy against app or site behaviour (PoliCheck, MAPS, 3PDroid, Libert 2018). |
+| Peer-reviewed, validated measurement of Indian sites against DPDP | None found. The search did not cover IEEE Xplore or the ACM library in depth. |
+
+**What DPDP-Lens must not claim:** that it is the first DPDP scanner or checker; that combining runtime, policy and app evidence is new; that it is the largest study; that no other tool publishes accuracy; or that its accuracy matches published results from large models.
+
+**What it can claim, if it delivers it:**
+
+| # | Claim | Why it stands |
 |---|---|---|
-| Captain Compliance | Paid compliance suite. Its scanner finds cookies, pixels and third-party services. The page does not say it reads the privacy policy, gives no accuracy figures, and does not tie findings to sections of the Act. | Product page, in full |
-| ComplyZero study (Feb 2026) | A vendor's press release: 6,000+ Indian sites, 24 sectors, cookie consent only. It reports 95.9% of sites setting tracking cookies without consent and 4.1% showing any consent mechanism. No sampling method, no method detail, no validation. | Press release, in full; the report itself not read |
-| ZTrust DPDPA Readiness Scanner | Free scored report on the "externally observable technical surface" of a site. | Search summary only; the page would not load |
-| ASCI (top 50 sites), PwC (100 organisations) | Counts of sites with consent banners and notices. | Search summaries only |
-| Peer-reviewed measurement of Indian sites against DPDP | None found in one search. | — |
+| 1 | Open, versioned rule files that quote the official text, plus a published list of what a machine cannot check | No tool read publishes its rule files. |
+| 2 | Precision and recall per check against blind hand labels, on a documented Indian sample | Standard in peer-reviewed GDPR work; not on any DPDP vendor page read. |
+| 3 | The policy's claim and the observed behaviour shown side by side | A known research technique, applied to DPDP. The closest DPDP tool checks presence only. |
+| 4 | A measured answer to whether combining evidence sources beats one source on the same checks (RQ2) | No such comparison was found in the sources read. |
+| 5 | The measured effect of an entailment check on wrong "present" verdicts (RQ3) | Builds on Silva et al.; not done for DPDP. |
+| 6 | Proof or silence: evidence behind every line, and "cannot determine" instead of a guess | Not seen stated as a rule elsewhere. |
+| 7 | Public method, sample, failures and limits, independent of any vendor | The largest Indian study was run by a company that sells the fix. |
 
-From memory, unverified: research under GDPR and US law already compares consent banners with real behaviour, and app code with policy text. Task 0.3 must check this before we claim that fusing evidence is new.
+**For a small business, the practical difference** is a full evidence-backed report that is free and open, where the closest tool gives a score for free and the full report by quote.
 
-**Where DPDP-Lens can be the best.** Not by being bigger. By being the one you can trust and act on.
-
-| Where it wins | Existing tools, as far as read | DPDP-Lens |
-|---|---|---|
-| Reads the policy and compares it with behaviour | Technical signals only | "The policy says X, the site does Y", with the quote and the captured request side by side |
-| Shows its accuracy | No figures published | Precision and recall per check against blind hand labels, shown on the dashboard |
-| Shows its reasoning | Closed rules | Open, versioned rules; each one quotes the legal text it comes from |
-| Proves each finding | Not stated | Screenshot, request or quote behind every line; "cannot determine" instead of a guess |
-| Fixes you can act on | General advice | Names the exact tracker, page or form field, and what to change |
-| Follows up | One-off scan | Re-scan and see what is fixed, still open, or new |
-| Fits a developer's workflow | Web form | A command that fails a build when a serious gap appears, with a sample GitHub Action |
-| Knows Indian services | Global tracker lists | An added list of Indian analytics and marketing services |
-| Independent | Vendors selling a fix | A student study with its method, sample and failures published |
+These stay in the product as useful features, but are not claims of being first: fixes that name the exact tracker or form field, re-scan and compare, the build-failing command, and a published list of Indian tracking services.
 
 **Where it will not win, and we do not try:** scale (thousands of sites), a consent-management product, or legal sign-off.
 
@@ -126,7 +142,7 @@ The four research questions, the security controls and the evaluation scripts ar
 
 Phase dates are the latest finish. A task may start as soon as everything under "needs" is done, so phases overlap.
 
-Law timeline, from secondary sources and to be confirmed against the Gazette in task 0.4: Rules notified 13 or 14 Nov 2025 (sources differ by a day); Consent Manager rule in force from Nov 2026; the main obligations (notice, consent, security, breach, children, rights) apply from about mid-May 2027. So today we measure **readiness**, not violations. The report and dashboard must say that.
+Law timeline, confirmed from the Gazette in task 0.4 (`docs/obligations-part1.md`): the Rules and the commencement notification are in the Gazette dated 13 Nov 2025. The e-Gazette copies were uploaded on 14 Nov, which is why sources differ by a day, and the text does not settle which of the two is the legal date of publication. On the 13 Nov reading, the Consent Manager provisions took effect on 13 Nov 2026 and the main obligations (notice, consent, security, breach, children, rights) take effect on 13 May 2027. Two later instruments exist: a corrigendum of Dec 2025, and a Removal of Difficulties Order of Oct 2026 that adjusts the wording of s.9(1). So today we measure **readiness**, not violations. The report and dashboard must say that.
 
 ---
 
@@ -220,6 +236,12 @@ Class **A** = decided from facts the tool observes directly. Class **B** = depen
 
 C1 is an indicator because DPDP is not a cookie law. What matters legally is whether a tracker processes personal data, and that needs a person's judgement.
 
+**Result of the legal reading so far (task 0.4).** No section number above was wrong. Of the fourteen notice, consent and children checks, four are stated in the text (N2, N3, N4, N6) and ten are our reading of it. Three changes follow, and task 0.5 writes them into catalogue v0.1:
+
+- Every check carries its basis, "stated in the law" or "our reading", in the report and on the dashboard.
+- C3 as worded has no basis in the Act or Rules; "reject on the first layer" comes from European guidance. The scored check becomes "withdrawing consent is about as easy as giving it" (s.6(4), Rule 3(c)(i)). Reject-on-the-first-layer is still reported, as an unscored indicator.
+- K1 and C6 are worded as indicators. The Act does not require a notice to mention children, and a form may rest on s.7(a) instead of consent.
+
 **Not machine-checkable** (published as a list with reasons, as part of research question 1): whether data collected is really necessary, legitimate-use claims, data accuracy, contracts with processors, internal security controls and logs, whether breaches are actually reported in time, whether data is actually erased, duties of Significant Data Fiduciaries, whether parental consent really works, cross-border transfer limits.
 
 **How results are worded.** Every result is a machine finding for a person to review. Internally a verdict is pass, fail, not applicable or cannot determine. In the report a Class B fail reads "likely gap, check by hand". In the study, each check's rate is shown beside its measured precision and recall from the test set, so a reader can see how far to trust it.
@@ -247,7 +269,7 @@ C1 is an indicator because DPDP is not a cookie law. What matters legally is whe
 4. **The freeze covers the whole pipeline:** rules, collectors, tracker and signature lists, model name and prompts. After it, a change is allowed only if a re-run on saved evidence gives identical verdicts. A change that alters any verdict is version 1.1 and is reported separately.
 5. **Each task leaves a short "how it works" note** in `docs/how-it-works/<module>.md`. Your college expects you to explain everything, so the learning material grows as we build.
 6. **No number is typed by hand.** Tables and figures in the findings, the report and the security status are generated from result files.
-7. **One worker session per task, on its own branch.** Its diff and test result are checked before the box is ticked. Merges and pushes happen only when you say so. Commits carry your identity only.
+7. **One worker session per task, on its own branch.** Its diff and test result are checked before the box is ticked. The orchestrator merges checked work into `main` itself. Nothing is pushed; you push at checkpoints. Commits carry your identity only.
 8. **Library and service use is checked against current documentation** before code is written against it.
 9. **The repository is public.** The site list, evidence, raw results, APKs and `.env` are never committed, and CI fails if they are.
 10. **Hosted model:** only public policy text is sent to it. No evidence, no cookies, no personal data. The key lives in `.env`. Every reply is stored with the model name, so results can be reproduced if the model changes or disappears.
@@ -262,13 +284,13 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 
 - [x] **0.1 Approve this masterplan** · You · done Sun 29 Nov
   Read sections 2, 3, 4, 5 and 12. Reply "approved" or list changes.
-- [ ] **0.2 Repository bootstrap** · Claude (sonnet · medium)
+- [x] **0.2 Repository bootstrap** · Claude (sonnet · medium) · done and checked locally Sun 29 Nov; the CI run on GitHub happens at the first push
   The folder is already connected to `github.com/Sanjey2005/DPDP-Lens` with a first commit. Add: `masterplan.md`; `CLAUDE.md` from the project brief plus commands and the section 8 rules; README with the not-legal-advice line; MIT licence; `uv` project on Python 3.12; ruff; pytest; GitHub Actions CI; `PARKED.md`; `.gitignore` and the CI check for rule 8.9. The two proposal PDFs stay out of the public repository unless you say to add them.
   **Done when:** `uv run pytest` and `uv run ruff check` pass locally and in CI, and a test commit of a forbidden file is rejected by CI.
-- [ ] **0.3 Literature and prior-art check** · Claude (opus · high, read-only)
+- [x] **0.3 Literature and prior-art check** · Claude (opus · high, read-only) · done and checked Sun 29 Nov
   `docs/literature.md`, with a feature table of existing DPDP scanners, ending with one page on what is and is not new here.
   **Done when:** it covers five areas (existing DPDP scanners; Indian readiness studies; banner-versus-behaviour measurement under GDPR; app-versus-policy consistency; language-model policy analysis, including the four papers in the brief). Each area has at least three sources read beyond the search result, or says none were found. Every entry has a link and a tag: read in full, abstract only, or search result only.
-- [ ] **0.4 Legal reading, part 1** · Claude (opus · xhigh, read-only)
+- [x] **0.4 Legal reading, part 1** · Claude (opus · xhigh, read-only) · done and checked Sun 29 Nov
   From the official Act and Rules text: commencement dates, and the clauses behind the notice, consent and children checks (N, C, K).
   **Done when:** each of those checks has a verbatim quote with source and page; the dates table names its source; anything not found in the official text is marked unverified.
 - [ ] **0.5 Legal reading, part 2, and catalogue v0.1** · Claude (opus · high, read-only) · needs 0.4
