@@ -385,7 +385,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [ ] **3.5 Retrieval, NLI check and entailment gate** · Claude (opus · high) · needs 1.7
   Passage retrieval with a small embedding model and a small NLI model, both on CPU. The gate accepts a claim only if its quote exists in the text and supports the claim.
   **Done when:** tests reject an invented quote, reject a real quote that does not support the claim, and cover "absent" cases.
-- [ ] **3.6 Groq key** · You · due Sun 6 Dec
+- [x] **3.6 Groq key** · You · due Sun 6 Dec (done: one key in `.env` as `GROQ_API_KEY`)
   Create a free Groq account and an API key, and put the key in `.env`. I cannot create accounts or handle keys for you. One key from one account: Groq's policy forbids getting past its limits by registering several accounts, so the tool does not rotate keys. One key is enough for this plan.
 - [ ] **3.7 Language model and the four modes** · Claude (opus · high) · needs 3.5, 3.6
   One client that talks to Groq by default and to local Ollama as fallback. The model answers present or absent with a verbatim quote. Modes: `patterns`, `llm`, `llm+entail`, `combined`. Replies are stored and reused. A daily token budget; the pass over saved policy text can stop and resume. The model is chosen from the free-plan models by a trial on 5 dev policies, then pinned. Pick the smallest model whose answers on those 5 policies match the best model's; a bigger model is used only if the trial shows it is needed.
@@ -423,6 +423,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [ ] **4.8 Security tests complete, with a generated status report** · Claude (opus · high) · needs 2.6, 3.1
   A test for every threat-model row. `make security-report` builds the status table from the test run.
   **Done when:** the generated table shows a passing test on every row, and leftover risks are written into the threat model. Includes an opus security review of the report page (it shows content copied from scanned sites) before Phase 5 puts it online; its findings are fixed or written down.
+  Also done when (added at the Phase 2 checkpoint, agreed by you on Mon 30 Nov): the app uses a separate database account that can only add rows to the audit log; and every refusal the proxy makes is linked to its scan.
 - [ ] **4.9 Supply-chain and data checks** · Claude (opus · high)
   Dependency audit, secret scan, a check that stored evidence holds no cookie values or personal data, and `dpdp purge` for old evidence.
   **Done when:** all four run from one command and pass; purge is covered by a test and writes an audit row.
