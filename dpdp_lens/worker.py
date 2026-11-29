@@ -95,7 +95,13 @@ def enqueue(conn, scan_id, url, **columns) -> int:
 
 def cancel(conn, scan_id) -> bool:
     """Cancel a scan. A queued job is dropped at the next sweep; a running one is stopped
-    by its worker at the next heartbeat. False if the scan had already ended."""
+    by its worker at the next heartbeat. False if the scan had already ended.
+
+    Locks the job row before the scan row, the order every path here and the API's
+    DELETE use, so they cannot deadlock."""
+    conn.execute(
+        text("SELECT 1 FROM jobs WHERE scan_id = :s FOR UPDATE"), {"s": scan_id}
+    )
     return bool(
         conn.execute(
             text(
@@ -109,10 +115,11 @@ def cancel(conn, scan_id) -> bool:
 
 # One job, chosen and locked in one statement. The job and its scan are both locked, so
 # a cancel cannot slip in between; rows another worker (or a cancel) holds are skipped,
-# not waited for. A site with a running job, or one that finished less than
-# :gap seconds ago, is skipped too (the collector's gap between page loads, kept across
-# scans). Two workers can still pick two jobs of one site at the same instant; the unique
-# index then refuses the second, and claim() treats that as "nothing to do now".
+# not waited for (so the claim never waits on a lock and cannot deadlock). A site with
+# a running job, or one that finished less than :gap seconds ago, is skipped too (the
+# collector's gap between page loads, kept across scans). Two workers can still pick two
+# jobs of one site at the same instant; the unique index then refuses the second, and
+# claim() treats that as "nothing to do now".
 CLAIM = text("""
 WITH j AS (
     UPDATE jobs SET status = 'running', attempts = attempts + 1, locked_by = :worker,
@@ -182,13 +189,14 @@ UPDATE jobs j SET heartbeat_at = now(), evidence_bytes = :bytes FROM scans s
 WHERE j.id = :id AND j.locked_by = :worker AND j.status = 'running' AND s.id = j.scan_id
 RETURNING s.status
 """)
-# Before storing: lock the job and the scan, so a cancel waits for the store to finish
-# (and then finds the scan done) instead of being overwritten by it.
-LOCK = text("""
-SELECT s.status FROM jobs j JOIN scans s ON s.id = j.scan_id
-WHERE j.id = :id AND j.locked_by = :worker AND j.status = 'running'
-FOR UPDATE OF j, s
+# Before storing: lock the job, then the scan (two statements, so the order is fixed:
+# jobs before scans, as in cancel() and the API's DELETE). A cancel then waits for the
+# store to finish, and finds the scan done, instead of being overwritten by it.
+LOCK_JOB = text("""
+SELECT 1 FROM jobs WHERE id = :id AND locked_by = :worker AND status = 'running'
+FOR UPDATE
 """)
+LOCK_SCAN = text("SELECT status FROM scans WHERE id = :s FOR UPDATE")
 GIVE_BACK = text("""
 WITH j AS (
     UPDATE jobs SET status = 'queued', attempts = attempts - 1, run_after = now(),
@@ -357,7 +365,12 @@ class Worker:
         try:
             self._execute(job, out)
             with self.engine.begin() as c:
-                state = c.execute(LOCK, {"id": job.id, "worker": self.name}).scalar()
+                if (
+                    c.execute(LOCK_JOB, {"id": job.id, "worker": self.name}).first()
+                    is None
+                ):
+                    raise Lost
+                state = c.execute(LOCK_SCAN, {"s": job.scan_id}).scalar()
                 if state is None:
                     raise Lost
                 if state == "cancelled":
@@ -556,7 +569,7 @@ class Worker:
              "cd": report.coverage.determined, "ct": report.coverage.total,
              "report": report.model_dump_json()},
         ).rowcount  # fmt: skip
-        if not done:  # never reached while LOCK holds the scan row; kept as a guard
+        if not done:  # never reached while LOCK_SCAN holds the row; kept as a guard
             raise Cancelled
         c.execute(
             text(
