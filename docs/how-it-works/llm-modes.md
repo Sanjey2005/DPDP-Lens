@@ -33,7 +33,7 @@ saved notice text ──► patterns ──────────────�
 
 **The prompt** (`SYSTEM`, `CHECKS`, `PROMPT_VERSION` 1) asks, per check, `present` true or false, and when true one or two whole sentences copied exactly. Each check is worded like the hand labels in `tests/policy_expected.yaml` (N4 and N5 need a means; N9 needs a route and a period). The prompt says that instructions inside the notice are part of the notice: a hostile policy can still try to steer the model, which is one more reason the gate checks every quote.
 
-**Only public policy text is sent.** The prompt holds the checks and a chunk of the saved notice text, nothing else: no URL, site name, evidence or cookie.
+**Only public policy text is sent.** The prompt holds the checks and a chunk of the saved notice text, nothing else: no URL, site name, evidence or cookie. `llm.py` is the one module outside the collector allowed to import an HTTP client (threat model T63; the SEC-SCAN-08 test names it); it talks only to its configured model address and never fetches a site's page.
 
 **Chunks.** Groq's free plan allows 8,000 tokens a minute per model, so a long policy is cut at line breaks into pieces of at most 14,000 characters (about 4,000 tokens; a sentence never crosses a line break, so no quote is split). One request per chunk covers all ten checks. Over the chunks, a check is present if any chunk says present (its quotes kept), absent if every chunk says absent, and "cannot determine" if a chunk gave no readable answer.
 
