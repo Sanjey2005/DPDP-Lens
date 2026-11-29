@@ -1,0 +1,21 @@
+# Never commit (CLAUDE.md rule 6)
+data/sites.csv
+evidence/
+results/raw/
+data/apks/
+.env
+.env.*
+!.env.example
+*.apk
+/*.pdf
+
+# Python, uv, editors
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+.idea/
+.vscode/
