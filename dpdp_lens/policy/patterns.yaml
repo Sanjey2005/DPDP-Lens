@@ -1,0 +1,110 @@
+# Policy patterns, patterns mode. Versioned with the pipeline: change a pattern, bump `version`.
+#
+# Each check fills one field of the policy facts (dpdp_lens/facts.py, PolicyFacts).
+# A check has one or more `parts`; it is "present" only when every part is found somewhere in
+# the text. A part is found when one passage (a sentence) matches one of its `match` items.
+# A match item is a regex, or a list of regexes that must all match the same passage.
+# Regexes are Python `re`, case-insensitive. Write `\b` for word boundaries.
+version: 0.1.0
+
+checks:
+  N2:
+    field: personal_data
+    title: Notice lists the personal data collected
+    parts:
+      - name: named data items
+        match:
+          - - \b(?:collect\w*|gather\w*|obtain\w*|receiv\w*|captur\w*|record\w*|includ\w*|provid\w*|such as|like)\b
+            - \b(?:e-?mail(?:\s+(?:address|id))?|(?:mobile|phone|telephone|contact)\s+(?:number|no)|date\s+of\s+birth|postal\s+address|ip\s+address(?:es)?|internet\s+protocol|gender|payment\s+(?:information|details|instrument)|card\s+(?:number|details)|bank\s+account|location|device\s+(?:id|information))\b
+            - \b(?:personal|information|data|details)\b
+
+  N3:
+    field: purposes
+    title: Notice states the purposes
+    parts:
+      - name: purposes of use
+        match:
+          - \b(?:use|uses|process|processes|collect|collects)\s+(?:the\s+|your\s+|such\s+|this\s+|these\s+|any\s+)?(?:[\w-]+\s+){0,3}(?:information|data|details)\b[^.;:]{0,80}?\b(?:to|for)\b
+          - - \b(?:information|data|details)\b
+            - \b(?:is|are|will\s+be|may\s+be|shall\s+be|be)\s+used\s+(?:to|for|only|solely)\b
+          - \bpurposes?\s+(?:for\s+which|of\s+(?:collect\w*|process\w*|us(?:e|ing)))\b
+
+  N4:
+    field: withdrawal
+    title: Notice explains how to withdraw consent
+    parts:
+      - name: withdrawing consent
+        match:
+          - - \b(?:withdraw\w*|revok\w*|revocation)\b
+            - \bconsent\w*\b
+
+  N5:
+    field: rights
+    title: Notice explains how to use rights
+    parts:
+      - name: rights and how to use them
+        match:
+          - - \b(?:access|review|correct\w*|rectif\w*|updat\w*|amend\w*|eras\w*|delet\w*|nominat\w*)\b
+            - \b(?:rights?\s+to|you\s+(?:may|can|have\s+the\s+right)|request\s+(?:that\s+)?(?:we|us|to)|entitled\s+to)\b
+            - \b(?:your|their|a\s+child's|his|her)\s+(?:[\w-]+\s+){0,2}(?:information|data|account|details)\b
+          - \bright\s+to\s+(?:access|correct\w*|rectif\w*|eras\w*|delet\w*|nominat\w*)\b
+
+  N6:
+    field: board_complaint
+    title: Notice says how to complain to the Data Protection Board
+    parts:
+      - name: the Board
+        match:
+          - \bData\s+Protection\s+Board\b
+
+  N8:
+    field: contact
+    title: Contact for data questions is published
+    parts:
+      - name: data contact
+        match:
+          - \b(?:grievance|data\s+protection|privacy|nodal|compliance)\s+officer\b
+          - \bDPO\b
+          - - '[\w.+-]+@[\w-]+(?:\.[\w-]+)+'
+            - \b(?:privacy|personal\s+(?:data|information)|grievances?|data\s+protection|questions?|quer(?:y|ies)|concerns?|complaints?|requests?)\b
+
+  N9:
+    field: grievance
+    title: Grievance mechanism and response time are published
+    parts:
+      - name: grievance route
+        match:
+          - \bgrievance\s+(?:officer|redress\w*|cell|mechanism|portal)\b
+          - - \bgrievances?\b
+            - \b(?:contact|write|email|e-mail|address|raise|submit|lodge|send|redress\w*)\b
+      - name: response period
+        match:
+          - - \bwithin\s+(?:a\s+(?:period|maximum)\s+of\s+)?(?:\d+|one|two|three|five|seven|ten|fifteen|twenty|thirty|forty|forty[- ]?eight|twenty[- ]?four|seventy[- ]?two|sixty|ninety|a)\b(?:\s*\([\w\s-]+\))?\s*(?:business\s+|working\s+|calendar\s+)?(?:days?|hours?|weeks?|months?)\b
+            - \b(?:grievances?|complaints?|respond\w*|response|resol\w*|redress\w*|acknowledg\w*|dispos\w*)\b
+
+  K1:
+    field: children
+    title: Notice covers children's data and parental consent
+    parts:
+      - name: children's data
+        match:
+          - - \b(?:child|children|child's|children's|minors?|kids?|under\s+(?:the\s+age\s+of\s+)?(?:13|16|18)|below\s+(?:the\s+age\s+of\s+)?(?:13|16|18)|(?:13|16|18)\s+years)\b
+            - \b(?:parent\w*|guardian\w*|age|consent\w*|knowingly|verif\w*)\b
+
+  R1:
+    field: retention
+    title: Notice gives a retention period or erasure rule
+    parts:
+      - name: retention period
+        match:
+          - - \b(?:retain\w*|retention|kept|keep|stored)\b
+            - \b(?:as\s+long\s+as|for\s+(?:a|the|such)\s+(?:period|duration|time)|no\s+longer\s+than|longer\s+than|until|\d+\s*(?:years?|months?|days?)|(?:one|two|three|five|seven|eight|ten)\s+years?)\b
+
+  B1:
+    field: breach
+    title: Notice commits to telling users about breaches
+    parts:
+      - name: breach notice to users
+        match:
+          - - \b(?:(?:data|security|personal\s+data|privacy)\s+breach\w*|breach\w*\s+of\s+(?:security|data|personal|your)|security\s+incidents?)\b
+            - \b(?:notify|notifies|notified|notification|inform|informs|informed|intimat\w*|tell|alert)\b
