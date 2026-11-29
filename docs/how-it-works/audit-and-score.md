@@ -5,8 +5,10 @@ Files: `dpdp_lens/audit.py`, `dpdp_lens/cli.py` (`audit`), `rules/ruleset.yaml` 
 ## What it does
 
 ```
-dpdp audit <url> [--out DIR] [--fail-on serious|any|none]
+dpdp audit <url> [--out DIR] [--fail-on serious|any|none] [--policy-mode MODE]
 ```
+
+`--policy-mode` (patterns by default) is how the notice text is read; see `llm-modes.md`.
 
 1. Scans the site with every collector (`scan_site`, the same scan as `dpdp collect`), so all responsible-scanning limits apply.
 2. Applies the rule set (`engine.audit`).

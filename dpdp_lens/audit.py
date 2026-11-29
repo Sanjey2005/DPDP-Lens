@@ -5,11 +5,13 @@
 """
 
 import json
+import os
 from pathlib import Path
 
 from dpdp_lens.collect.collector import scrub_url
 from dpdp_lens.collect.consent import scan_site
 from dpdp_lens.engine import Report, RequestInfo, Verdict, audit
+from dpdp_lens.facts import Facts
 from dpdp_lens.report import render_report
 from dpdp_lens.rules import RuleSet, load_rules
 
@@ -48,18 +50,49 @@ def gate(report: Report, fail_on: str) -> bool:
     )
 
 
+def apply_policy_mode(facts: Facts, out: Path, mode: str) -> tuple[Facts, dict]:
+    """``facts`` with the policy block from ``mode``, and the report's policy fields.
+
+    Not patterns: the saved notice text is read again in ``mode``, ``facts.json`` is
+    rewritten with the result, and ``policy-llm.json`` keeps each check's model answer and
+    gate result. A fallback to patterns is recorded in ``policy_note``.
+    """
+    if mode == "patterns" or facts.policy is None:
+        return facts, {"policy_mode": mode}
+    from dpdp_lens.policy import modes
+
+    file = facts.policy.evidence[0].file
+    run = modes.analyse((out / file).read_text("utf-8"), file, mode)
+    info = {"policy_mode": run.mode, "policy_model": run.model, "policy_note": run.note}
+    record = info | {"asked": mode, "checks": run.detail}
+    (out / "policy-llm.json").write_text(json.dumps(record, indent=1), "utf-8")
+    facts = facts.model_copy(update={"policy": run.facts})
+    (out / "facts.json").write_text(facts.model_dump_json(indent=1), "utf-8")
+    return facts, info
+
+
 def run_audit(
     url: str,
     out: Path,
     *,
     rules: RuleSet | None = None,
     disabled=(),
+    policy_mode: str | None = None,
     **scan_options,
 ) -> Report:
-    """Scan ``url`` into ``out`` and write ``report.json`` and ``report.html`` there."""
+    """Scan ``url`` into ``out`` and write ``report.json`` and ``report.html`` there.
+
+    ``policy_mode`` defaults to ``DPDP_POLICY_MODE``, else patterns.
+    """
+    from dpdp_lens.policy.modes import MODES
+
+    mode = policy_mode or os.environ.get("DPDP_POLICY_MODE") or "patterns"
+    if mode not in MODES:  # before the scan, not after it
+        raise ValueError(f"unknown policy mode {mode!r}; one of {', '.join(MODES)}")
     out = Path(out)
     facts = scan_site(url, out, **scan_options)
-    report = audit(facts, rules or load_rules(), disabled)
+    facts, info = apply_policy_mode(facts, out, mode)
+    report = audit(facts, rules or load_rules(), disabled).model_copy(update=info)
     add_requests(report, out)
     (out / "report.json").write_text(report.model_dump_json(indent=1), "utf-8")
     render_report(report, out)
