@@ -19,7 +19,9 @@ from dpdp_lens.rules import PLACEHOLDER, Condition, Rule, RuleSet
 
 # 1.1: each check carries its legal references and the serious flag; evidence carries
 # its kind and, for a recorded request, the method and scrubbed URL (task 1.10).
-REPORT_SCHEMA_VERSION = "1.1"
+# 1.2: the policy mode that produced the policy findings, its model, and why it fell back
+# (task 3.7).
+REPORT_SCHEMA_VERSION = "1.2"
 
 
 class Verdict(StrEnum):
@@ -101,6 +103,11 @@ class Report(Strict):
     target: str
     scan_date: date
     disabled_sources: list[Source]
+    # patterns, llm, llm+entail or combined (dpdp_lens.policy.modes); "patterns" after a
+    # fallback, with policy_note saying why
+    policy_mode: str = "patterns"
+    policy_model: str | None = None
+    policy_note: str | None = None
     checks: list[CheckResult]
     score: float | None  # None when no scored check is applicable and determined
     coverage: Coverage

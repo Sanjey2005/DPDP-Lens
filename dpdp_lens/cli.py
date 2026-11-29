@@ -51,7 +51,9 @@ def audit_command(args) -> int:
     from dpdp_lens import audit
 
     out, options = _scan_setup(args)
-    report = audit.run_audit(args.url, out, **options)
+    report = audit.run_audit(args.url, out, policy_mode=args.policy_mode, **options)
+    if report.policy_note:
+        print(f"policy: {report.policy_note}", file=sys.stderr)
     failed = [c for c in report.checks if c.verdict.value == "fail"]
     cov = report.coverage
     score = "none" if report.score is None else f"{report.score:.0%}"
@@ -67,6 +69,32 @@ def audit_command(args) -> int:
         )
         print(f"failing (--fail-on {args.fail_on}): {why}")
         return 1
+    return 0
+
+
+def policy_command(args) -> int:
+    """Each mode over saved policy texts. Stops at the first fallback (rate limit, budget,
+    no key or network); stored replies are kept, so the same command resumes."""
+    from dpdp_lens.policy import modes
+
+    wanted = list(modes.MODES) if "all" in args.mode else args.mode
+    ids = list(modes.FIELD)
+    print("file  mode  model  " + " ".join(ids))
+    for path in map(Path, args.files):
+        text = path.read_text("utf-8")
+        for mode in wanted:
+            run = modes.analyse(text, path.name, mode)
+            if run.mode != mode:
+                print(f"stopped at {path.name} {mode}: {run.note}", file=sys.stderr)
+                print("Stored replies are kept: run the same command again to resume.")
+                return 1
+            marks = []
+            for cid in ids:
+                f = getattr(run.facts, modes.FIELD[cid])
+                marks.append("?" if f is None else "P" if f.present else "-")
+            line = f"{path.name}  {mode}  {run.model or '-'}  " + "   ".join(marks)
+            print(line + (f"  ({run.note})" if run.note else ""))
+    print("P present, - absent, ? cannot determine")
     return 0
 
 
@@ -231,11 +259,30 @@ def main(argv=None):
     )
     proxy_options(run)
     run.add_argument(
+        "--policy-mode",
+        choices=("patterns", "llm+entail", "combined"),
+        help="how the notice text is read (default: $DPDP_POLICY_MODE, else patterns); "
+        "without the model it falls back to patterns and says so. The ungated llm "
+        "mode is for dpdp policy only",
+    )
+    run.add_argument(
         "--fail-on",
         choices=("serious", "any", "none"),
         default="none",
         help="exit 1 when a serious gap (rules marked serious), any scored gap, or "
         "nothing (default) is found; serious and any also fail a scan with no score",
+    )
+    policy = commands.add_parser(
+        "policy",
+        help="read saved policy texts in each policy mode (a pass that can stop and resume)",
+    )
+    policy.add_argument("files", nargs="+", help="saved policy text files (.txt)")
+    policy.add_argument(
+        "--mode",
+        action="append",
+        choices=("patterns", "llm", "llm+entail", "combined", "all"),
+        default=None,
+        help="repeat for several; all for the four (default: patterns)",
     )
     diff = commands.add_parser(
         "compare",
@@ -288,6 +335,9 @@ def main(argv=None):
         collect_command(args)
     elif args.command == "audit":
         return audit_command(args)
+    elif args.command == "policy":
+        args.mode = args.mode or ["patterns"]
+        return policy_command(args)
     elif args.command == "compare":
         return compare_command(args)
     elif args.command == "worker":

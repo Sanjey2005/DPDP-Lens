@@ -17,6 +17,20 @@ def fake_dns(monkeypatch):
     monkeypatch.setattr(urlcheck, "resolve", lambda host: FAKE_DNS.get(host, PUBLIC))
 
 
+@pytest.fixture(autouse=True)
+def no_language_model(monkeypatch, tmp_path):
+    """No test reaches a real language model or the real reply store: no key from the
+    environment or .env, patterns mode unless a test says otherwise (task 3.7)."""
+    from dpdp_lens.policy import llm
+
+    for name in ("GROQ_API_KEY", "DPDP_POLICY_MODE", "DPDP_LLM_PROVIDER",
+                 "DPDP_LLM_MODEL", "DPDP_LLM_URL", "DPDP_LLM_STORE",
+                 "DPDP_LLM_DAILY_TOKENS"):  # fmt: skip
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(llm, "ENV_FILE", tmp_path / "no.env")
+    monkeypatch.setattr(llm, "STORE", tmp_path / "llm-store")
+
+
 @pytest.fixture
 def fake_web():
     """The fake internet: a local proxy serving every fake site and tracker host."""

@@ -249,9 +249,12 @@ def test_sec_scan_08_only_the_collector_imports_a_browser_or_http_client():
         "urllib.request",
         "selenium",
     }
+    # The one other exception (threat model T63): the language-model client, which talks
+    # only to its configured model address and never fetches a site's page.
+    model_client = REPO / "dpdp_lens" / "policy" / "llm.py"
     offenders = []
     for path in (REPO / "dpdp_lens").rglob("*.py"):
-        if path.parent.name == "collect":
+        if path.parent.name == "collect" or path == model_client:
             continue
         for node in ast.walk(ast.parse(path.read_text("utf-8"))):
             names = []
