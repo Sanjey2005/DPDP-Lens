@@ -9,6 +9,7 @@ from dpdp_lens import db
 TABLES = {
     "users", "invite_codes", "scans", "pages", "evidence", "scan_evidence",
     "verdicts", "verdict_evidence", "jobs", "audit_log", "study_verdicts",
+    "sessions", "sign_in_failures",
 }  # fmt: skip
 
 

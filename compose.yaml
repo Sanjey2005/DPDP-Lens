@@ -1,12 +1,25 @@
-# The database (task 2.1) and the scan workers (task 2.2). Values come from .env.
+# The database (2.1), the API (2.3) and the scan workers (2.2). Values come from .env.
+# First: touch data/deny-list.txt data/sites.csv  (both are mounted as files and must exist)
 # Start: docker compose up -d --scale worker=4
 # Database only: docker compose up -d db
 x-app: &app
   build: .
   image: dpdp-lens:local
-  environment:
-    # Inside the network the database is db:5432. Keep the password URL-safe.
+  environment: &app-env
+    # Inside the network the database is db:5432. Keep the password to letters and digits.
     DPDP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-dpdp}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-dpdp}
+    DPDP_EVIDENCE_ROOT: /app/evidence
+    DPDP_DENY_LIST: /app/data/deny-list.txt
+
+# Only the deny list. With create_host_path false, compose stops instead of making a
+# directory there when the file is missing.
+x-deny-list: &deny-list
+  type: bind
+  source: ./data/deny-list.txt
+  target: /app/data/deny-list.txt
+  read_only: true
+  bind:
+    create_host_path: false
 
 services:
   db:
@@ -24,14 +37,29 @@ services:
       interval: 5s
       retries: 10
 
-  # Runs the migrations once, before any worker starts (not per worker: they would race).
+  # Runs every migration once, before the API and the workers start (not per worker:
+  # they would race).
   migrate:
     <<: *app
     command: ["alembic", "upgrade", "head"]
     restart: "no"
+    read_only: true
     depends_on:
       db:
         condition: service_healthy
+
+  api:
+    <<: *app
+    command: ["dpdp", "serve", "--host", "0.0.0.0"]
+    read_only: true  # runs as the image's unprivileged pwuser
+    volumes:
+      - evidence:/app/evidence:ro  # written by the workers, only read here
+      - *deny-list
+    ports:
+      - "127.0.0.1:${DPDP_API_PORT:-8000}:8000"  # localhost only
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
   # One scan at a time per container; scale with --scale worker=N.
   worker:
@@ -39,10 +67,18 @@ services:
     command: ["dpdp", "worker"]
     init: true  # reaps the browser's child processes
     shm_size: "1gb"  # Chromium needs more shared memory than Docker's 64 MB default
+    # SIGTERM: the worker gives its job back and exits; the grace covers that.
+    stop_grace_period: 30s
     restart: unless-stopped
     volumes:
       - evidence:/app/evidence
-      - ./data:/app/data:ro  # sites.csv and deny-list.txt stay on the host, out of the image
+      - *deny-list
+      - type: bind  # the sample's tags (K2); stays on the host, out of the image
+        source: ./data/sites.csv
+        target: /app/data/sites.csv
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       migrate:
         condition: service_completed_successfully

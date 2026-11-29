@@ -30,6 +30,8 @@ One PostgreSQL database holds the platform's state: accounts, scans and their ve
 | `jobs` | queue work for one scan | `status` (queued, running, done, failed, cancelled), `attempts`/`max_attempts`, `run_after` (back-off), `locked_by`/`locked_at`/`heartbeat_at` (which worker, and is it alive), `time_limit_seconds` (at most 300, the 5-minute rule), `last_error`, `site_host` (per-site rate limit: a unique index allows only one running job per site), `evidence_bytes` (the size cap; no upper CHECK, so the worker can record the overshoot and fail the scan). The claim logic is task 2.2's (`queue.md`). |
 | `study_verdicts` (view) | a verdict of a finished study scan | The only source for aggregates (task 3.4): verdicts joined to scans where `kind = 'study'` and `status = 'done'`. Private scans never reach it. |
 | `audit_log` | one recorded action | Time, actor, action, target, detail (JSON), request address. `actor_user_id` has no foreign key on purpose: the log outlives the accounts it names. A trigger refuses `UPDATE`, `DELETE` and `TRUNCATE` (append-only; task 2.4 owns its tests). |
+| `sessions` (0002, task 2.3) | a signed-in browser | Only the sha256 of the cookie token, the user, an expiry. See `api.md`. |
+| `sign_in_failures` (0002) | one failed sign-in | Time, sha256 of the e-mail, address: for slowing and refusing guessing. |
 
 Indexes follow the queries later tasks need: a user's scans newest first (also counts today's scans for the limit), study scans for aggregates, verdicts by check, the queue's ready jobs, running jobs by host and by heartbeat.
 

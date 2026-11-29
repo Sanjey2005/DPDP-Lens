@@ -29,7 +29,7 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
-from dpdp_lens import __version__
+from dpdp_lens import __version__, denylist
 from dpdp_lens.collect.robots import Robots
 from dpdp_lens.facts import EvidenceRef, Facts
 from dpdp_lens.trackers import runtime_facts, site_of
@@ -231,14 +231,17 @@ class Collector:
         limits=Limits(),
         proxy=None,
         ignore_https_errors=False,
-        deny=(),
+        deny=None,
         clock=time.monotonic,
         sleep=time.sleep,
     ):
         self.target, self.out, self.limits = target, Path(out), limits
         self.proxy = {"server": proxy} if proxy else None
         self.ignore_https_errors = ignore_https_errors
-        self.deny = {d.lower().strip(".") for d in deny}
+        # None: read data/deny-list.txt, so a caller cannot skip the check by forgetting it.
+        self.deny = (
+            denylist.load() if deny is None else {denylist.normalize(d) for d in deny}
+        )
         self.clock, self.sleep = clock, sleep
         self.out.mkdir(parents=True, exist_ok=True)
         self.evidence = Evidence(self.out, limits)
@@ -371,8 +374,7 @@ class Collector:
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https"):
             raise Refused("not an http(s) page")
-        host = (parts.hostname or "").lower()
-        if any(host == d or host.endswith("." + d) for d in self.deny):
+        if denylist.denied(parts.hostname, self.deny):
             raise Stop("denied", "the domain asked not to be scanned")
         if self.remaining() <= 0:
             raise Stop("failed: time", f"{self.limits.site_s:.0f} s limit")

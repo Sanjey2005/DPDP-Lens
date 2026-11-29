@@ -11,16 +11,16 @@ Owners used below: **You** (Sanjey), **Team** (the other three members), **Claud
 
 ## Where things stand
 
-Updated Sun 29 Nov 2026, night, by the Phase 1 orchestrator. The orchestrator chat keeps this block current (see `ORCHESTRATOR.md`).
+Updated Sun 29 Nov 2026, night, by the Phase 2 orchestrator. The orchestrator chat keeps this block current (see `ORCHESTRATOR.md`).
 
-- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), and all of Phase 1 (1.1–1.11). 1,136 tests pass locally (about 8 minutes, mostly browser tests); ruff clean. CI now installs the Playwright browser; it has not run on GitHub yet.
-- **What works:** `uv run dpdp audit <url> [--fail-on serious]` scans a site within the responsible-scanning limits, applies rule set 0.3.0 (23 checks plus indicators) and writes `report.json` and `report.html` (score, coverage, fixes, evidence). All 29 fake sites match the answer table (667 verdicts).
-- **Checkpoint 1 (Thu 3 Dec) is ready.** Your items, the decisions made on your behalf and the plan gaps are in `docs/checkpoints.md`. Reports for your four sites are in `evidence/checkpoint1/r1`–`r4` (git-ignored); a policy-link bug found in them is fixed.
-- **Built and merged, unticked until your check at Checkpoint 1:** 0.7 site list, 1.2 answer table, 1.3 real-site evidence, 1.7 policy spot-check, 1.8 codebook test. Tick each when you agree.
-- **Kept out of git (local only):** `data/sites.csv`, `data/sampling/`, `data/policies/` (six saved real policies), `evidence/`.
-- **Next:** Phase 2 (platform and security) from task 2.1, in a new orchestrator chat.
+- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), all of Phase 1 (1.1–1.11), 2.1 (Postgres schema with Alembic migrations; `docs/how-it-works/database.md`) and 2.3 (FastAPI with invite sign-up, throttled sign-in, CSRF, owner-only scans, daily limit, deny list; `docs/how-it-works/api.md`). 1,140+ tests pass locally (about 7 minutes); ruff clean.
+- **What works:** `uv run dpdp audit <url> [--fail-on serious]` scans a site within the responsible-scanning limits, applies rule set 0.3.0 and writes `report.json` and `report.html`. The database schema migrates up and down (`docker compose up -d db`, `uv run alembic upgrade head`).
+- **Phase 2 in progress:** 2.2 (queue and workers, branch `task-2-2-queue`) in review; 2.4 (audit log, branch `task-2-4-audit-log`) running. Then 2.5 after 2.2, 2.6 last. Owner's Phase 2 answers (limits, throttling, invites, 50 MB cap, deny list) are in `docs/checkpoints.md`.
+- **Checkpoint 1 (Thu 3 Dec) is ready.** Items, decisions made on your behalf and plan gaps are in `docs/checkpoints.md`.
+- **Built and merged, unticked until your check at Checkpoint 1:** 0.7 site list, 1.2 answer table, 1.3 real-site evidence, 1.7 policy spot-check, 1.8 codebook test.
+- **Kept out of git (local only):** `data/sites.csv`, `data/sampling/`, `data/policies/`, `data/deny-list.txt`, `evidence/`.
 - **Waiting on you:** 0.6; Checkpoint 1; a Groq key by Sun 6 Dec (3.6).
-- **Worker branches:** all merged. Leftover branches can be deleted once you have pushed.
+- **Worker branches:** all merged except the running Phase 2 ones. Leftover branches can be deleted once you have pushed.
 
 ---
 
@@ -348,13 +348,13 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 
 ### Phase 2 — Platform and security (Fri 4 – Sat 5 Dec)
 
-- [ ] **2.1 Database schema and migrations** · Claude (opus · high) · needs 1.1
+- [x] **2.1 Database schema and migrations** · Claude (opus · high) · needs 1.1
   Users, scans, pages, evidence, verdicts, jobs, audit log. Evidence files on disk, referenced by hash.
   **Done when:** migrations run up and down cleanly in a test.
 - [ ] **2.2 Job queue and workers** · Claude (opus · high) · needs 2.1
   Jobs claimed safely by many workers, retries with back-off, per-site rate limit, time limits, failures stored with a reason. `docker compose up --scale worker=N`.
   **Done when:** a test with 8 workers shows no job taken twice, and a killed worker's job is picked up again. A scan whose stored evidence passes a fixed size cap is stopped and marked failed with that reason, shown by a test.
-- [ ] **2.3 API, sign-in, per-user isolation, scan limit** · Claude (opus · high) · needs 2.1
+- [x] **2.3 API, sign-in, per-user isolation, scan limit** · Claude (opus · high) · needs 2.1
   Submit a scan, check status, fetch a report, fetch aggregates. Hashed passwords. Sign-up needs an invite code. Each user has a daily scan limit. Every query is limited to the owner. Aggregates are built only from the study data set, never from other users' private scans.
   **Done when:** tests show user B cannot read or list user A's scans, reports or evidence files; the aggregates contain nothing from a private scan; a user over the limit is refused. Also: repeated failed sign-ins for one account or address are slowed and then refused for a while; every state-changing request needs an anti-forgery (CSRF) token and a test shows a forged request is refused; a site on the deny list (`data/deny-list.txt`, kept out of git, for sites that ask not to be scanned) is refused at the API and again in the collector.
 - [ ] **2.4 Audit log** · Claude (opus · high) · needs 2.3
