@@ -13,6 +13,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import Connection, Engine, text
+from starlette.concurrency import run_in_threadpool
+
+from dpdp_lens import audit_log
 
 SESSION_COOKIE = (
     "__Host-dpdp_session"  # __Host-: Secure, path /, no subdomain can set it
@@ -96,6 +99,17 @@ def client_address(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def log(conn: Connection, request: Request, action: str, **fields) -> None:
+    """One audit row for this request, in the caller's transaction."""
+    audit_log.record(conn, action, address=client_address(request), **fields)
+
+
+def log_refusal(request: Request, action: str, **fields) -> None:
+    """A refusal's own row, committed before the request fails."""
+    with engine(request).begin() as c:
+        log(c, request, action, **fields)
+
+
 def session_user(request: Request) -> dict | None:
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
@@ -148,6 +162,14 @@ async def csrf_protect(request: Request) -> None:
         and isinstance(given, str)
         and hmac.compare_digest(given.encode(), csrf_for(seed).encode())
     ):
+        await run_in_threadpool(
+            log_refusal,
+            request,
+            "csrf-refused",
+            method=request.method,
+            # The route template (/api/scans/{scan_id}), never the raw path.
+            route=getattr(request.scope.get("route"), "path", "unrouted"),
+        )
         raise HTTPException(403, "missing or wrong anti-forgery token")
 
 
@@ -259,6 +281,7 @@ def sign_up(body: SignUp, request: Request, response: Response):
                 {"u": user, "i": invite},
             )
             csrf = start_session(c, user, response)
+            log(c, request, "sign-up", actor=user)
         elif (
             invite
         ):  # e-mail taken: the code is spent anyway, so it cannot probe e-mails
@@ -266,6 +289,9 @@ def sign_up(body: SignUp, request: Request, response: Response):
                 text("UPDATE invite_codes SET used_at = now() WHERE id = :i"),
                 {"i": invite},
             )
+            log(c, request, "sign-up-refused", reason="email-taken")
+        else:
+            log(c, request, "sign-up-refused", reason="invite")
     if not user:  # one message for a bad code and a taken e-mail
         raise HTTPException(400, "sign-up refused: check the invite code and e-mail")
     return {"csrf_token": csrf}
@@ -284,18 +310,23 @@ def sign_in(body: Credentials, request: Request, response: Response):
                 {"k": key},
             )
         wait = sign_in_wait(c, email_hash, address)
-        if not wait:
-            user = (
-                c.execute(
-                    text(
-                        "SELECT id, password_hash FROM users"
-                        " WHERE lower(email) = lower(:e) AND NOT disabled"
-                    ),
-                    {"e": body.email.strip()},
-                )
-                .mappings()
-                .first()
+        # Looked up on every attempt, refused or not, so the time is the same whether or
+        # not the e-mail has an account. The audit row names the account, never the e-mail.
+        user = (
+            c.execute(
+                text(
+                    "SELECT id, password_hash FROM users"
+                    " WHERE lower(email) = lower(:e) AND NOT disabled"
+                ),
+                {"e": body.email.strip()},
             )
+            .mappings()
+            .first()
+        )
+        actor = user["id"] if user else None
+        if wait:
+            log(c, request, "sign-in-refused", actor=actor, wait=wait)
+        else:
             ok = verify_password(
                 body.password, user["password_hash"] if user else DUMMY_HASH
             )
@@ -306,7 +337,9 @@ def sign_in(body: Credentials, request: Request, response: Response):
                     {"h": email_hash},
                 )
                 csrf = start_session(c, user["id"], response)
+                log(c, request, "sign-in", actor=user["id"])
             else:
+                log(c, request, "sign-in-failed", actor=actor)
                 # ponytail: old rows go on each failure; a timed clean-up if this grows.
                 c.execute(
                     text(
@@ -334,8 +367,10 @@ def sign_in(body: Credentials, request: Request, response: Response):
 def sign_out(request: Request, response: Response):
     if token := request.cookies.get(SESSION_COOKIE):
         with engine(request).begin() as c:
-            c.execute(
-                text("DELETE FROM sessions WHERE token_hash = :h"), {"h": digest(token)}
-            )
+            user = c.execute(
+                text("DELETE FROM sessions WHERE token_hash = :h RETURNING user_id"),
+                {"h": digest(token)},
+            ).scalar()
+            log(c, request, "sign-out", actor=user)
     response.delete_cookie(SESSION_COOKIE, **COOKIE)
     return {"signed_in": False}
