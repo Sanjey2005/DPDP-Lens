@@ -109,16 +109,17 @@ def rate(k: int, n: int) -> dict | None:
 
 
 def hide_small(sizes: dict[str, int], forced=()) -> set[str]:
-    """The groups of one breakdown to hide: those under MIN_GROUP (and ``forced``). If
-    that hides exactly one non-empty small group, the published total minus the shown
-    groups would give it away, so the smallest shown group is hidden too
-    (complementary suppression)."""
+    """The groups of one breakdown to hide: those under MIN_GROUP (and ``forced``).
+
+    The published total minus the shown groups gives the hidden groups' sum, so that
+    sum must cover MIN_GROUP sites too: while it is above 0 and under MIN_GROUP, the
+    smallest shown non-empty group is hidden as well (complementary suppression)."""
     hidden = {g for g, n in sizes.items() if n < MIN_GROUP} | set(forced)
-    nonempty = [g for g in hidden if sizes[g] > 0]
-    if len(nonempty) == 1 and sizes[nonempty[0]] < MIN_GROUP:
-        shown = sorted((n, g) for g, n in sizes.items() if g not in hidden)
-        if shown:
-            hidden.add(shown[0][1])
+    while 0 < sum(sizes[g] for g in hidden) < MIN_GROUP:
+        shown = sorted((n, g) for g, n in sizes.items() if g not in hidden and n > 0)
+        if not shown:
+            break  # everything is hidden: nothing is published to subtract from
+        hidden.add(shown[0][1])
     return hidden
 
 

@@ -24,7 +24,7 @@ from dpdp_lens import db
 from dpdp_lens.api import create_app
 from dpdp_lens.api.auth import CSRF_HEADER, create_invite
 from dpdp_lens.cli import main
-from dpdp_lens.dashboard import find_site_names, wilson
+from dpdp_lens.dashboard import find_site_names, hide_small, wilson
 
 SITES = Path(__file__).parent / "dashboard_sites.csv"
 HIDDEN = "fewer than 5 sites, not shown"
@@ -357,6 +357,79 @@ def test_a_small_sector_cannot_be_worked_out_by_subtraction(app, tmp_path, monke
         "checks": {"N1": {"pass": 13, "fail": 10, "not applicable": 0,
                           "cannot determine": 0}},
     }  # fmt: skip
+
+
+def seed_sectors(app, tmp_path, monkeypatch, sizes, n2):
+    """Study sites per sector, with N1 on every site and N2 where ``n2(g, i)`` says."""
+    sites = tmp_path / "sites.csv"
+    rows = [f"{g}{i}.test,Site {g} {i},{g},false,study" for g in sizes
+            for i in range(sizes[g])]  # fmt: skip
+    sites.write_text("domain,name,sector,child_directed,split\n" + "\n".join(rows))
+    monkeypatch.setenv("DPDP_SITES_CSV", str(sites))
+    for g, n in sizes.items():
+        for i in range(n):
+            s = scan(app, f"{g}{i}.test", score=i / 10)
+            verdict(app, s, "N1", "fail" if i % 3 == 0 else "pass")
+            verdict(app, s, "N2", n2(g, i) or "not applicable", cls="B")
+    return sites
+
+
+def remainders(page, sizes, check):
+    """What subtraction gives: total sites minus the shown sectors, and the check's
+    decided sites minus its shown sector cells."""
+    shown = {g: int(n) for g, n in re.findall(r'#sector-(\w+)">\w+</a></th><td>(\d+)</td>',
+                                              page)}  # fmt: skip
+    out = [sum(sizes.values()) - sum(shown.values())]
+    total = re.search(rf'<tr id="check-{check}">.*?</td>\s*<td>.*?</td>\s*<td>.*?</td>\s*<td>(.*?)</td>',
+                      page, re.DOTALL)[1]  # fmt: skip
+    if m := re.search(r"(\d+) of (\d+)", total):
+        cells = 0
+        for g in shown:
+            row = re.search(rf'<th scope="row">{check} .*?</th><td>.*?</td><td>(.*?)</td>',
+                            section(page, f"sector-{g}"), re.DOTALL)[1]  # fmt: skip
+            if c := re.search(r"(\d+) of (\d+)", row):
+                cells += int(c[2])
+        out.append(int(m[2]) - cells)
+    return out
+
+
+def test_two_small_sectors_cannot_be_worked_out_together(app, tmp_path, monkeypatch,
+                                                         postgres_url):  # fmt: skip
+    """Health 2 and travel 1 are both hidden, but together they are still 3 sites: the
+    total minus the shown sectors would give their combined figures."""
+    sizes = {"alpha": 10, "beta": 10, "health": 2, "travel": 1}
+    sites = seed_sectors(app, tmp_path, monkeypatch, sizes, lambda g, i: "pass")
+    out = export(tmp_path, monkeypatch, postgres_url, sites=sites)
+    live = TestClient(app, base_url="https://testserver").get("/dashboard/").text
+    for page in (live, (out / "index.html").read_text()):
+        assert "health" not in re.findall(r'#sector-(\w+)">\w+</a></th><td>\d', page)
+        for rest in remainders(page, sizes, "N1") + remainders(page, sizes, "N2"):
+            assert rest == 0 or rest >= 5, rest  # here 13: 2 + 1 + 10
+
+
+def test_small_cells_of_one_check_cannot_be_worked_out_together(app, tmp_path,
+                                                                monkeypatch):  # fmt: skip
+    """Alpha is hidden only to protect health (2 sites). N2 is decided on 2 alpha sites
+    and the 2 health sites: those two hidden cells add up to 4, so a third is hidden."""
+    sizes = {"alpha": 10, "beta": 10, "gamma": 10, "health": 2}
+    seed_sectors(app, tmp_path, monkeypatch, sizes,
+                 lambda g, i: "fail" if g != "alpha" or i < 2 else None)  # fmt: skip
+    page = TestClient(app, base_url="https://testserver").get("/dashboard/").text
+    sector_rest, n2_rest = remainders(page, sizes, "N2")
+    assert sector_rest == 12  # health and alpha hidden
+    assert n2_rest >= 5  # 2 + 2 + one more shown cell of 10, never the 4
+
+
+def test_hide_small_keeps_every_hidden_sum_at_the_minimum():
+    assert hide_small({"a": 10, "b": 10, "c": 3}) == {"c", "a"}
+    assert hide_small({"a": 10, "b": 10, "h": 2, "t": 1}) == {"h", "t", "a"}
+    assert hide_small({"a": 2, "b": 2, "c": 10, "d": 10}, forced={"a"}) == {
+        "a",
+        "b",
+        "c",
+    }
+    assert hide_small({"a": 10, "b": 0}) == {"b"}  # an empty group hides nothing
+    assert hide_small({"a": 10, "b": 10}, forced={"a"}) == {"a"}  # 10: no need
 
 
 def test_the_api_counts_sites_not_scans(app):
