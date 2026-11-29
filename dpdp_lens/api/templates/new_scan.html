@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}New scan · DPDP-Lens{% endblock %}
+{% block content %}
+<main class="narrow">
+<h1>Scan a website</h1>
+<p>Give the address of a public website. The scan loads at most 8 pages, obeys robots.txt, never fills in or submits a form, and is private to you. You can start 10 scans a day.</p>
+{%- if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="/scans">
+  <input type="hidden" name="csrf_token" value="{{ me.csrf_token }}">
+  <label>Website address <input type="url" name="url" value="{{ url }}" required placeholder="https://example.in/"></label>
+  <button type="submit">Start the scan</button>
+</form>
+</main>
+{% endblock %}

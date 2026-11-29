@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Sign up · DPDP-Lens{% endblock %}
+{% block content %}
+<main class="narrow">
+<h1>Sign up</h1>
+<p>Accounts are by invitation. Ask the project owner for an invite code.</p>
+{%- if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="/sign-up">
+  <input type="hidden" name="csrf_token" value="{{ me.csrf_token }}">
+  <label>Invite code <input name="invite_code" required autocomplete="off"></label>
+  <label>E-mail <input type="email" name="email" value="{{ email }}" required autocomplete="username"></label>
+  <label>Password (12 to 256 characters) <input type="password" name="password" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+  <button type="submit">Sign up</button>
+</form>
+<p>Have an account? <a href="/sign-in">Sign in</a>.</p>
+</main>
+{% endblock %}

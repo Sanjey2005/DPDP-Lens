@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}My scans · DPDP-Lens{% endblock %}
+{% block content %}
+<main>
+<h1>My scans</h1>
+<p><a class="button" href="/scans/new">Scan a website</a></p>
+{%- if scans %}
+<table class="scans">
+  <thead><tr><th>Site</th><th>Status</th><th>Score</th><th>Submitted</th><th></th></tr></thead>
+  <tbody>
+  {%- for s in scans %}
+    <tr>
+      <td><code>{{ s.target_url }}</code></td>
+      <td class="status-{{ s.status }}">{{ s.status }}</td>
+      <td>{{ "%.0f%%" | format(s.score * 100) if s.score is not none else "–" }}</td>
+      <td>{{ s.created_at.strftime("%Y-%m-%d %H:%M %Z") }}</td>
+      <td>
+        <a href="/scans/{{ s.id }}">Progress</a>
+        {%- if s.status == "done" %} · <a href="/scans/{{ s.id }}/report">Report</a>{% endif %}
+      </td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- else %}
+<p>No scans yet.</p>
+{%- endif %}
+</main>
+{% endblock %}

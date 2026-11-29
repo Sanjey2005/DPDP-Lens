@@ -1,6 +1,6 @@
 # Report page (per-site HTML report)
 
-Files: `dpdp_lens/report/__init__.py`, `dpdp_lens/report/report.html.j2`, `dpdp_lens/report/report.css`. Tests: `tests/test_report_page.py`.
+Files: `dpdp_lens/report/__init__.py`, `dpdp_lens/report/report.html.j2` (the page) with `report_body.html.j2` (the report itself, shared with the web app's report page, see `web-app.md`), `dpdp_lens/report/report.css`. Tests: `tests/test_report_page.py`.
 
 ## What it does
 

@@ -17,6 +17,7 @@ from dpdp_lens.engine import Report, Verdict
 from dpdp_lens.facts import EvidenceRef
 
 HERE = Path(__file__).parent
+CSS = HERE / "report.css"  # also served by the web app as /static/report.css
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")  # no .svg: it can carry script
 QUOTE_LIMIT = 2000  # characters of a quoted span shown on the page
 # Evidence files are named by content hash (threat model T36), so a plain name is all we allow.
@@ -46,31 +47,50 @@ def _inside(root: Path, path: str) -> Path | None:
     return f if f.is_relative_to(root.resolve()) and f.is_file() else None
 
 
-def _quote(ref: EvidenceRef, root: Path) -> str | None:
-    """The quoted span from a saved text file inside ``root``."""
-    f = _inside(root, ref.file) if ref.start is not None else None
-    if f is None:
+def _quote(ref: EvidenceRef, f: Path | None) -> str | None:
+    """The quoted span from the saved text file ``f``."""
+    if f is None or ref.start is None:
         return None
     text = f.read_text(encoding="utf-8", errors="replace")[ref.start : ref.end]
     return text if len(text) <= QUOTE_LIMIT else text[:QUOTE_LIMIT] + " […]"
 
 
-def _evidence(refs: list[EvidenceRef], root: Path) -> list[dict]:
+def _evidence(refs: list[EvidenceRef], find, link) -> list[dict]:
     out = []
     for ref in refs:
-        # Linked only when the file is in the scan folder: no broken or outside links.
-        href = ref.file if _inside(root, ref.file) else None
+        # Linked only when the file is in this scan: no broken or outside links.
+        f = find(ref.file)
+        href = link(ref.file) if f else None
         out.append(
             {
                 "ref": ref,
                 "href": href,
-                "image": href is not None and href.lower().endswith(IMAGE_SUFFIXES),
-                "quote": _quote(ref, root),
+                "image": href is not None and ref.file.lower().endswith(IMAGE_SUFFIXES),
+                "quote": _quote(ref, f),
                 "kind": getattr(ref, "kind", None),
                 "request": getattr(ref, "request", None),
             }
         )
     return out
+
+
+def report_context(report: Report | dict, find, link=lambda path: path) -> dict:
+    """What ``report_body.html.j2`` needs. ``find(path)`` gives the scan's evidence file
+    for a report path, or None; ``link(path)`` is the URL a found file is linked at.
+
+    ``find`` must return None for any path ``safe_evidence_path`` refuses.
+    """
+    if not isinstance(report, Report):
+        report = Report.model_validate(report)
+    by = {v: [c for c in report.checks if c.verdict is v] for v in Verdict}
+    return {
+        "report": report,
+        "well": by[Verdict.passed],
+        "to_fix": sorted(by[Verdict.failed], key=lambda c: (-c.weight, c.check_class)),
+        "undetermined": by[Verdict.cannot_determine],
+        "not_applicable": by[Verdict.not_applicable],
+        "evidence_for": lambda c: _evidence(c.evidence, find, link),
+    }
 
 
 def render_report(report: Report | dict, out_dir: Path) -> Path:
@@ -79,29 +99,20 @@ def render_report(report: Report | dict, out_dir: Path) -> Path:
     Evidence paths in the report are relative to ``out_dir``; links and quotes are made only
     for paths that pass ``safe_evidence_path``.
     """
-    if not isinstance(report, Report):
-        report = Report.model_validate(report)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    css = (HERE / "report.css").read_text(encoding="utf-8")
+    css = CSS.read_text(encoding="utf-8")
     css_hash = base64.b64encode(hashlib.sha256(css.encode()).digest()).decode()
     csp = (
         "default-src 'none'; script-src 'none'; "
         f"style-src 'sha256-{css_hash}'; img-src 'self'; "
         "base-uri 'none'; form-action 'none'"
     )
-
-    by = {v: [c for c in report.checks if c.verdict is v] for v in Verdict}
     html = _env.get_template("report.html.j2").render(
-        report=report,
         csp=csp,
         css=Markup(css),  # our own static file, never scanned data
-        well=by[Verdict.passed],
-        to_fix=sorted(by[Verdict.failed], key=lambda c: (-c.weight, c.check_class)),
-        undetermined=by[Verdict.cannot_determine],
-        not_applicable=by[Verdict.not_applicable],
-        evidence_for=lambda c: _evidence(c.evidence, out_dir),
+        **report_context(report, lambda path: _inside(out_dir, path)),
     )
     path = out_dir / "report.html"
     path.write_text(html, encoding="utf-8")

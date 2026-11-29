@@ -246,6 +246,8 @@ def session(request: Request, response: Response):
     if user := session_user(request):
         csrf = csrf_for(request.cookies[SESSION_COOKIE])
         return {"signed_in": True, "email": user["email"], "csrf_token": csrf}
+    if SESSION_COOKIE in request.cookies:  # expired or ended: it would spoil the token
+        response.delete_cookie(SESSION_COOKIE, **COOKIE)
     pre = request.cookies.get(PRE_COOKIE)
     if not pre:
         pre = secrets.token_urlsafe(32)

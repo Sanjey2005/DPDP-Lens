@@ -68,6 +68,12 @@ def scans_today(c, user: dict, lock=False) -> tuple[int, int]:
     return limit, used
 
 
+def inside_root(root: Path, path: str) -> Path | None:
+    """The stored evidence file, if it resolves (symlinks too) to a file inside ``root``."""
+    f = (root / path).resolve()
+    return f if f.is_relative_to(root) and f.is_file() else None
+
+
 def owned_scan(
     request: Request, scan_id: UUID, user: dict, columns: str, route: str
 ) -> dict:
@@ -90,8 +96,13 @@ def owned_scan(
 def create_app(
     database_url: str | None = None, evidence_root: str | None = None
 ) -> FastAPI:
+    # No /docs or /redoc: they load script from a CDN, which our CSP refuses.
     app = FastAPI(
-        title="DPDP-Lens", version=__version__, dependencies=[Depends(csrf_protect)]
+        title="DPDP-Lens",
+        version=__version__,
+        dependencies=[Depends(csrf_protect)],
+        docs_url=None,
+        redoc_url=None,
     )
     app.state.engine = create_engine(
         database_url or db.database_url(), pool_pre_ping=True
@@ -254,10 +265,8 @@ def create_app(
                 ),
                 {"s": scan_id, "u": user["id"], "n": name},
             ).first()
-            root = request.app.state.evidence_root
-            path = (root / row.path).resolve() if row else None
-            found = path is not None and path.is_relative_to(root) and path.is_file()
-            if found:
+            path = inside_root(request.app.state.evidence_root, row.path) if row else None
+            if found := path is not None:
                 log(c, request, "evidence-viewed", actor=user["id"],
                     target=str(scan_id), name=name)  # fmt: skip
             else:  # not this user's scan, no such file name, or the file is gone
@@ -291,4 +300,8 @@ def create_app(
                 checks.setdefault(check_id, {})[verdict] = n
         return {"study_scans": scans, "checks": checks}
 
+    from dpdp_lens.api import pages  # the web pages call the handlers above
+
+    app.middleware("http")(pages.security_headers)
+    pages.add_pages(app, submit_scan, list_scans, scan_status, scan_report)
     return app
