@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Compare scans · DPDP-Lens{% endblock %}
+{% macro verdict(v) -%}
+  {%- if v == "pass" %}passes{% elif v == "fail" %}fails{% else %}{{ v }}{% endif -%}
+{%- endmacro %}
+{% macro show(kind, hint) %}
+<section id="{{ kind }}">
+  <h2>{{ labels[kind] }} <span class="count">({{ result[kind] | length }})</span></h2>
+  <p class="hint">{{ hint }}</p>
+  {%- if result[kind] %}
+  <table class="scans">
+    <thead><tr><th>Check</th><th>Before</th><th>Now</th><th>{{ "What to do" if kind in ("still_open", "new") else "Note" }}</th></tr></thead>
+    <tbody>
+    {%- for i in result[kind] %}
+      <tr>
+        <td><strong>{{ i.id }}</strong> {{ i.title }}
+          <br><small>{{ "Scored, weight %g" | format(i.weight) if i.scored else "Indicator, not scored" }} · {{ i.basis }}</small></td>
+        <td>{{ verdict(i.before) }}</td>
+        <td>{{ verdict(i.after) }}</td>
+        <td>
+          {%- if i.fix %}{{ i.fix }}{% elif i.reason %}{{ i.reason }}{% endif %}
+          {%- if i.rule_changed %} <small>(the rule itself changed between the two scans)</small>{% endif %}
+        </td>
+      </tr>
+    {%- endfor %}
+    </tbody>
+  </table>
+  {%- else %}
+  <p>None.</p>
+  {%- endif %}
+</section>
+{% endmacro %}
+{% block content %}
+<main>
+<h1>Compare two scans</h1>
+<dl class="scan">
+  <dt>Earlier scan</dt><dd><code>{{ old.target }}</code>, {{ old.scan_date }} · <a href="/scans/{{ old_id }}/report">report</a></dd>
+  <dt>Later scan</dt><dd><code>{{ new.target }}</code>, {{ new.scan_date }} · <a href="/scans/{{ new_id }}/report">report</a></dd>
+  <dt>Score</dt><dd>{{ "%.0f%%" | format(result.score[0] * 100) if result.score[0] is not none else "none" }} to {{ "%.0f%%" | format(result.score[1] * 100) if result.score[1] is not none else "none" }}</dd>
+  <dt>Unchanged</dt><dd>{{ result.unchanged }} checks have the same verdict and are not listed.</dd>
+</dl>
+{%- if old.target != new.target %}
+<p class="error" role="alert">These scans are of different addresses. The comparison below may mean little.</p>
+{%- endif %}
+{%- if not result.same_ruleset %}
+<p class="error" role="alert">The scans used different rule sets ({{ result.ruleset[0] }} and {{ result.ruleset[1] }}). A check may have been added, removed or changed between them, so a difference can come from the rules and not from the site. Items marked "the rule itself changed" are the clearest case.</p>
+{%- endif %}
+{{ show("fixed", "These failed in the earlier scan and pass now.") }}
+{{ show("still_open", "These failed both times.") }}
+{{ show("new", "These passed, or were not checked, in the earlier scan and fail now.") }}
+{{ show("changed", "A check that could not be decided, or did not apply, on one side cannot honestly be called fixed or new. It is listed here with what it was and what it is.") }}
+<p><a href="/scans">Back to my scans</a></p>
+</main>
+{% endblock %}

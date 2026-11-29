@@ -15,6 +15,9 @@ nav.site button { padding: .15rem .6rem; background: var(--bg); color: var(--ink
 .error { color: var(--fail); background: var(--panel); border-left: 4px solid var(--fail); padding: .5rem .75rem; }
 table.scans { border-collapse: collapse; width: 100%; }
 table.scans th, table.scans td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+form.inline { display: inline; margin: 0; }
+form.inline button { padding: .1rem .5rem; margin-left: .5rem; }
+section h2 .count { color: var(--muted); font-weight: 400; }
 .status-done { color: var(--pass); }
 .status-failed, .status-cancelled { color: var(--fail); }
 .status-queued, .status-running { color: var(--unknown); }

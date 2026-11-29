@@ -173,7 +173,13 @@ class Handler(BaseHTTPRequestHandler):
         if "/" in wanted or wanted.startswith("."):
             return None
         for candidate in (wanted, f"{wanted}.html"):
-            own = ROOT / "sites" / name / candidate
+            versions = self.server.web.versions
+            folder = (
+                ROOT / "versions" / versions[name]
+                if name in versions
+                else ROOT / "sites" / name
+            )
+            own = folder / candidate
             if own.is_file():
                 return own
             if candidate in (*ALWAYS_SHARED, *site.get("shared", [])):
@@ -226,6 +232,9 @@ class FakeWeb:
         self.log: list[Hit] = []
         self.site_hosts = {f"{n}.test": (n, s) for n, s in load_sites().items()}
         self.tracker_hosts = {t["host"]: a for a, t in load_trackers().items()}
+        # Site name -> a folder under versions/ served instead of sites/<name>/, so one
+        # address can change between two scans (task 3.3). Set it between scans.
+        self.versions: dict[str, str] = {}
 
     def __enter__(self):
         tls_context()

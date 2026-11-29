@@ -305,4 +305,7 @@ def create_app(
     app.middleware("http")(pages.security_headers)
     pages.add_pages(app, submit_scan, list_scans, scan_status, scan_report)
     labelling.add_labelling(app, scan_report)
+    from dpdp_lens.api import compare_pages  # re-scan and compare (task 3.3)
+
+    compare_pages.add_compare_pages(app, submit_scan, scan_status, scan_report)
     return app
