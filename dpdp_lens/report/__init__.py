@@ -36,15 +36,20 @@ def safe_evidence_path(path: str) -> str | None:
     return path
 
 
-def _quote(ref: EvidenceRef, root: Path) -> str | None:
-    """The quoted span from a saved text file, if the file is safely inside ``root``."""
-    rel = safe_evidence_path(ref.file)
-    if ref.start is None or rel is None:
+def _inside(root: Path, path: str) -> Path | None:
+    """The evidence file, if ``path`` is safe and names a file inside ``root``."""
+    rel = safe_evidence_path(path)
+    if rel is None:
         return None
     f = (root / rel).resolve()
-    if (
-        not f.is_relative_to(root.resolve()) or not f.is_file()
-    ):  # a symlink out is refused
+    # a symlink out of the folder is refused
+    return f if f.is_relative_to(root.resolve()) and f.is_file() else None
+
+
+def _quote(ref: EvidenceRef, root: Path) -> str | None:
+    """The quoted span from a saved text file inside ``root``."""
+    f = _inside(root, ref.file) if ref.start is not None else None
+    if f is None:
         return None
     text = f.read_text(encoding="utf-8", errors="replace")[ref.start : ref.end]
     return text if len(text) <= QUOTE_LIMIT else text[:QUOTE_LIMIT] + " […]"
@@ -53,13 +58,16 @@ def _quote(ref: EvidenceRef, root: Path) -> str | None:
 def _evidence(refs: list[EvidenceRef], root: Path) -> list[dict]:
     out = []
     for ref in refs:
-        href = safe_evidence_path(ref.file)
+        # Linked only when the file is in the scan folder: no broken or outside links.
+        href = ref.file if _inside(root, ref.file) else None
         out.append(
             {
                 "ref": ref,
                 "href": href,
                 "image": href is not None and href.lower().endswith(IMAGE_SUFFIXES),
                 "quote": _quote(ref, root),
+                "kind": getattr(ref, "kind", None),
+                "request": getattr(ref, "request", None),
             }
         )
     return out

@@ -14,12 +14,21 @@ from pathlib import Path
 
 import yaml
 
-from dpdp_lens.facts import EvidenceRef, PolicyFacts, PolicyFinding
+from dpdp_lens.facts import (
+    DataItem,
+    EvidenceRef,
+    NamedRight,
+    PolicyFacts,
+    PolicyFinding,
+)
 from dpdp_lens.policy.text import Passage, language, passages
 
 PATTERNS_FILE = Path(__file__).with_name("patterns.yaml")
 # ponytail: first hits by position; rank them by strength if reports get noisy.
 MAX_QUOTES_PER_PART = 3
+# A line this short, with no full stop, that names a kind of data is a list item (X2).
+# ponytail: a contact line such as "Email: x@y" counts too; tie items to the N2 heading if that bites.
+LIST_LINE_WORDS = 8
 
 
 WORD_NUMBERS = {
@@ -81,6 +90,35 @@ def load_patterns(path: Path = PATTERNS_FILE) -> tuple[str, tuple[Check, ...]]:
     return str(doc["version"]), tuple(checks)
 
 
+@cache
+def load_kinds(
+    path: Path = PATTERNS_FILE,
+) -> dict[str, tuple[tuple[str, re.Pattern], ...]]:
+    """The ``data_items`` and ``rights_named`` tables: (kind, regex) in file order."""
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {
+        table: tuple((k, re.compile(rx, re.IGNORECASE)) for k, rx in doc[table].items())
+        for table in ("data_items", "rights_named")
+    }
+
+
+def _kinds(
+    table, ps: list[Passage], evidence_file: str
+) -> list[tuple[str, EvidenceRef]]:
+    """Each kind in ``table`` found in ``ps``, with the first passage that names it."""
+    found = {}
+    for p in ps:
+        for kind, rx in table:
+            if kind not in found and rx.search(p.text):
+                found[kind] = EvidenceRef(file=evidence_file, start=p.start, end=p.end)
+    return [(k, found[k]) for k, _ in table if k in found]
+
+
+def _first_part(field: str, ps: list[Passage]) -> list[Passage]:
+    check = next(c for c in load_patterns()[1] if c.field == field)
+    return _hits(check.parts[0][1], ps)
+
+
 def _hits(items, ps: list[Passage]) -> list[Passage]:
     return [p for p in ps if any(all(r.search(p.text) for r in item) for item in items)]
 
@@ -116,6 +154,32 @@ def analyse(text: str, evidence_file: str) -> PolicyFacts:
                     ],
                 )
             )
+    items = rights = None
+    if lang == "en":
+        kinds = load_kinds()
+        listing = _first_part("personal_data", ps) + [
+            p
+            for p in ps
+            if len(p.text.split()) <= LIST_LINE_WORDS
+            and not p.text.rstrip().endswith(".")
+        ]
+        items = [
+            DataItem(kind=k, evidence=[e])
+            for k, e in _kinds(kinds["data_items"], listing, evidence_file)
+        ]
+        rights = [
+            NamedRight(right=k, evidence=[e])
+            for k, e in _kinds(
+                kinds["rights_named"], _first_part("rights", ps), evidence_file
+            )
+        ]
     grievance = findings.get("grievance")
     days = period_days(grievance.quotes) if grievance and grievance.present else None
-    return PolicyFacts(evidence=whole, language=lang, grievance_days=days, **findings)
+    return PolicyFacts(
+        evidence=whole,
+        language=lang,
+        grievance_days=days,
+        data_items=items,
+        rights_named=rights,
+        **findings,
+    )

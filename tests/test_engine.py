@@ -189,3 +189,81 @@ def test_report_json_shape_round_trips():
 def test_report_holds_no_cookie_values():
     text = audit(facts(), RULES).model_dump_json()
     assert '"value"' not in text
+
+
+def _rule(pass_if, sources):
+    from dpdp_lens.rules import Rule
+
+    return Rule.model_validate(
+        {"id": "Z1", "version": 1, "title": "t", "basis": "our reading", "class": "B",
+         "legal": [{"ref": "r", "quote": "q", "source": "s"}], "scored": False,
+         "weight": 0, "sources": sources, "pass_if": pass_if, "fix": "f"}
+    )  # fmt: skip
+
+
+def _policy(items):
+    ev = [{"file": "evidence/p.txt", "start": 0, "end": 4}]
+    return {"evidence": ev, "data_items": [{"kind": k, "evidence": ev} for k in items]}
+
+
+@pytest.mark.parametrize(
+    "fields, items, expected",
+    [
+        (["name", "email"], ["email", "name", "phone"], Verdict.passed),
+        (["name", "pan"], ["name"], Verdict.failed),
+        ([], [], Verdict.passed),
+        (["name"], None, Verdict.cannot_determine),
+    ],
+)
+def test_subset_compares_two_sources(fields, items, expected):
+    from dpdp_lens.engine import evaluate
+
+    rule = _rule(
+        {
+            "path": "page.forms.personal_fields",
+            "op": "subset",
+            "of": "policy.data_items.kind",
+        },
+        ["page", "policy"],
+    )
+    form = {"page_url": "/", "action": "", "personal_fields": fields, "pre_ticked": [],
+            "evidence": ev("form.html")}  # fmt: skip
+    data = {
+        "page": {"evidence": ev("home.html"), "forms": [form]},
+        "policy": None if items is None else _policy(items),
+    }
+    result = evaluate(rule, data)
+    assert result.verdict is expected
+    if items:
+        assert {"file": "evidence/p.txt", "start": 0, "end": 4} in [
+            e.model_dump(include={"file", "start", "end"}) for e in result.evidence
+        ]
+
+
+def test_contains_and_evidence_kind():
+    from dpdp_lens.engine import evaluate
+
+    rule = _rule(
+        {"path": "runtime.trackers_before_action.category", "op": "contains", "value": "advertising"},
+        ["runtime"],
+    )  # fmt: skip
+    data = {"runtime": {"evidence": ev("home.png"),
+                        "trackers_before_action": [tracker("ads.test", "Ads")]}}  # fmt: skip
+    result = evaluate(rule, data)
+    assert result.verdict is Verdict.passed
+    from dpdp_lens.engine import evidence_kind
+    from dpdp_lens.facts import EvidenceRef
+
+    kinds = {
+        ("runtime.json", "v1-r2"): "network request",
+        ("runtime.json", None): "network record",
+        ("consent.json", None): "consent visits record",
+        ("evidence/ab.png", None): "screenshot",
+        ("evidence/ab.html", None): "saved page",
+        ("evidence/ab.txt", None): "saved text",
+        ("evidence/ab.bin", None): None,
+    }
+    for (file, rid), kind in kinds.items():
+        assert evidence_kind(EvidenceRef(file=file, request_id=rid)) == kind
+    data["runtime"]["trackers_before_action"] = []
+    assert evaluate(rule, data).verdict is Verdict.failed

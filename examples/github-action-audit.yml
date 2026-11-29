@@ -1,0 +1,42 @@
+# Sample GitHub Actions workflow: audit a staging site with DPDP-Lens on every deploy and stop
+# the pipeline when a serious gap is found. A sample only: copy it into the *site's* repository
+# under .github/workflows/, not into this one. Explained in docs/how-it-works/audit-and-score.md.
+#
+# Scan only a site you own or are allowed to scan. The scanner obeys robots.txt, loads at most
+# 8 pages, waits 3 s between loads, and never types into a form or signs in.
+#
+# Exit codes of `dpdp audit --fail-on serious`: 0 = no serious gap; 1 = a serious gap (a rule
+# marked `serious` in rules/ruleset.yaml failed) or no scored check could be decided (blocked scan).
+# This is a readiness check for a person to review, not legal advice.
+name: DPDP readiness
+
+on:
+  workflow_dispatch:
+  deployment_status:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    env:
+      STAGING_URL: ${{ vars.STAGING_URL }}  # e.g. https://staging.example.in/
+    steps:
+      # Pin each action to a full commit hash before use (docs/threat-model.md, T52).
+      - uses: actions/checkout@v4
+        with:
+          repository: your-org/dpdp-lens  # where this tool lives; change to your copy
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync
+      - run: uv run playwright install --with-deps chromium
+      - name: Audit the staging site
+        run: uv run dpdp audit "$STAGING_URL" --out dpdp-audit --fail-on serious
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpdp-report
+          # The whole scan folder: report.html links to the screenshots and saved pages in it.
+          path: dpdp-audit/

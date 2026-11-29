@@ -12,7 +12,7 @@ collectors ──► Facts (typed, versioned) ──┐
 rules/ruleset.yaml ──► load_rules() ──────┘
 ```
 
-## Facts (`facts.py`, schema version 1.3)
+## Facts (`facts.py`, schema version 1.4)
 
 One block per evidence source: `runtime`, `consent`, `page`, `transport`, `policy`, `apk` (placeholder), and `site`: our own tags from the site sample, not from scanning (only `child_directed` for K2; real sites read it from `data/sites.csv` through `dpdp_lens/site.py`, fake sites from `tests/fakesites/sites.yaml`). Three conventions hold everywhere:
 
@@ -33,11 +33,14 @@ Conditions are a small fixed language, not code. There is no `eval()`:
 {path: runtime.trackers_before_action, op: empty}      # or not_empty: lists only
 {path: consent.banner_found, op: eq, value: true}      # eq: single values only
 {path: policy.grievance_days, op: le, value: 90}       # le: a number is at most the value
+{path: policy.rights_named.right, op: contains, value: access}   # contains: a list holds the value
+{path: page.consent_forms.personal_fields, op: subset, of: policy.data_items.kind}
+                                                       # subset: every item of path is in `of` (two sources: X2)
 ```
 
 A path is dotted and starts with a source. It maps over lists: `runtime.trackers_before_action.host` is the list of tracker hosts. The fix text can name things from the evidence with the same paths in braces, e.g. `{runtime.trackers_before_action.host}` becomes `ads.test, px.test`.
 
-The loader checks everything before any site is scored, and stops with the rule id in the message: unknown fields, a path the facts do not have, a path into a source the rule does not list, `empty` on a single value or `eq`/`le` on a list, `le` with a value that is not a number, a scored rule with zero weight, a duplicate id. A test also checks that every quote appears word for word in `docs/obligations*.md`, so no quote can be made up. The rule set has its own `version`; each rule has one too.
+The loader checks everything before any site is scored, and stops with the rule id in the message: unknown fields, a path the facts do not have, a path into a source the rule does not list, `empty` on a single value or `eq`/`le` on a list, `le` with a value that is not a number, a scored rule with zero weight or no `weight_reason`, `serious` on an unscored rule, `of` without `subset`, a duplicate id. A test also checks that every quote appears word for word in `docs/obligations*.md`, so no quote can be made up. The rule set has its own `version`; each rule has one too.
 
 ## Verdicts (`engine.py`)
 
@@ -48,9 +51,9 @@ Conditions use three-valued logic: true, false, or unknown. A path that reaches 
 
 Then: `applies_if` false gives **not applicable**; unknown at any step gives **cannot determine** with a reason (which source is missing, or which fact the collector could not decide); otherwise `pass_if` gives **pass** or **fail**. The engine never guesses. The evidence attached is that of every fact the rule touched.
 
-**Switching a source off** (`audit(facts, rules, disabled=["consent"])`) blanks that block before evaluation. This is what research question 2 needs: run each source alone, then together. A rule that reads two sources can still be decided from one if the logic allows (an `any` with one true part), which is what fusion rules X1 and X2 will use.
+**Switching a source off** (`audit(facts, rules, disabled=["consent"])`) blanks that block before evaluation. This is what research question 2 needs: run each source alone, then together. A rule that reads two sources can still be decided from one if the logic allows (an `any` with one true part), which is how the fusion rules X1 and X2 are built (`docs/how-it-works/audit-and-score.md`).
 
-## `report.json` (schema version 1.0)
+## `report.json` (schema version 1.1; 1.1 adds `legal`, `serious`, evidence `kind` and `request`, see `audit-and-score.md`)
 
 Produced by `Report.model_dump_json()`:
 
@@ -67,7 +70,7 @@ Wording for people ("likely gap, check by hand" for a class B fail) belongs to t
 
 ## The rules (rule set 0.2.0, task 1.9)
 
-The 21 single-source checks: N1–N9, C1–C6 with C3b, K1, K2, R1, B1, S1. Basis, class and wording follow catalogue v0.1 (`docs/obligations.md`); scoring follows `docs/checkpoints.md` (unscored: C1, C3b, C6, K1, R1, B1, S1). Every scored weight is a placeholder 1 until task 1.10. `tests/test_rules_fakesites.py` runs every collector and these rules on every fake site and compares each verdict with `tests/fakesites/answers.yaml`.
+The 21 single-source checks: N1–N9, C1–C6 with C3b, K1, K2, R1, B1, S1. Basis, class and wording follow catalogue v0.1 (`docs/obligations.md`); scoring follows `docs/checkpoints.md` (unscored: C1, C3b, C6, K1, R1, B1, S1). Weights, X1, X2 and N5b came with task 1.10 (rule set 0.3.0, `audit-and-score.md`). `tests/test_rules_fakesites.py` runs every collector and these rules on every fake site and compares each verdict with `tests/fakesites/answers.yaml`.
 
 | Rule | Reads | Applies when | Pass when |
 |---|---|---|---|

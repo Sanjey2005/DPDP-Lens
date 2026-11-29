@@ -15,8 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # 1.1: page and transport fields (1.6); 1.2: consent reject layer, cookies after
 # reject, withdrawal (1.5); 1.3: site metadata, grievance response days, extra
-# withdrawal steps (1.9).
-FACTS_SCHEMA_VERSION = "1.3"
+# withdrawal steps (1.9); 1.4: notice claims of no tracking or sharing, data items
+# listed, rights named (1.10).
+FACTS_SCHEMA_VERSION = "1.4"
 
 
 class Source(StrEnum):
@@ -196,6 +197,18 @@ class PolicyFinding(Fact):
     quotes: list[str] = []
 
 
+class DataItem(Fact):
+    """A kind of personal data the notice lists, in the forms' vocabulary (``Form.personal_fields``)."""
+
+    kind: str
+
+
+class NamedRight(Fact):
+    """A right the notice's rights passages name: access, correction, erasure or nomination."""
+
+    right: str
+
+
 class PolicyFacts(SourceFacts):
     language: str | None = None
     personal_data: PolicyFinding | None = None
@@ -211,6 +224,13 @@ class PolicyFacts(SourceFacts):
     # The longest response period stated in the grievance passages, in days (N9).
     # None when no grievance finding states one.
     grievance_days: int | None = None
+    # Unqualified statements that the site uses no trackers, or shares data with no one (X1).
+    no_tracking_claim: PolicyFinding | None = None
+    no_sharing_claim: PolicyFinding | None = None
+    # Data kinds the notice lists (X2); [] = none listed; None = not English or no text.
+    data_items: list[DataItem] | None = None
+    # Rights named in the passages that explain rights (N5b); None as for data_items.
+    rights_named: list[NamedRight] | None = None
 
 
 # --- apk: placeholder until the Android add-on ---
@@ -231,7 +251,7 @@ class SiteFacts(SourceFacts):
 
 
 class Facts(Strict):
-    schema_version: Literal["1.3"] = FACTS_SCHEMA_VERSION
+    schema_version: Literal["1.4"] = FACTS_SCHEMA_VERSION
     target: str
     scan_date: date
     runtime: RuntimeFacts | None = None

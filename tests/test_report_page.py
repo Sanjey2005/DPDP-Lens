@@ -107,6 +107,7 @@ def test_evidence_viewer_shows_screenshot_request_and_quote(tmp_path):
     (tmp_path / "evidence" / "policy.txt").write_text(
         "We collect your <b>email</b> address.", encoding="utf-8"
     )
+    (tmp_path / "evidence" / "banner.png").write_bytes(b"png")
     ev = [
         {"file": "evidence/banner.png"},
         {"file": "evidence/home.har", "request_id": "req-7"},
