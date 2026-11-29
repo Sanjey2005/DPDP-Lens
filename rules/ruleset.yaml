@@ -1,0 +1,75 @@
+# DPDP-Lens rule set. Schema: dpdp_lens/rules.py; explained in docs/how-it-works/rule-engine.md.
+# Quotes are verbatim from docs/obligations-part1.md (official Gazette text); a test checks this.
+# Bump `version` on any change; bump a rule's own `version` when that rule changes.
+version: "0.1.0"
+
+rules:
+  - id: N1
+    version: 1
+    title: A privacy notice is published and reachable from the home page
+    legal:
+      - ref: Act s.5(1)
+        source: ACT p.4
+        quote: "5. (1) Every request made to a Data Principal under section 6 for consent shall be accompanied or preceded by a notice given by the Data Fiduciary to the Data Principal, informing her,— (i) the personal data and the purpose for which the same is proposed to be processed; (ii) the manner in which she may exercise her rights under sub-section (4) of section 6 and section 13; and (iii) the manner in which the Data Principal may make a complaint to the Board, in such manner and as may be prescribed."
+      - ref: Rules r.3(a)
+        source: RULES p.24
+        quote: "(a) be presented and be understandable independently of any other information that has been, is or may be made available by such Data Fiduciary;"
+    basis: our reading
+    class: A
+    scored: true
+    weight: 2
+    sources: [page]
+    pass_if: {path: page.privacy_links, op: not_empty}
+    fix: >-
+      Publish a privacy notice and link to it from the home page. The notice should be
+      understandable on its own, not mixed into terms and conditions (Rules r.3(a)).
+
+  - id: C1
+    version: 1
+    title: "Indicator: no tracker requests or tracking cookies before any consent action"
+    legal:
+      - ref: Act s.4(1)
+        source: ACT p.4
+        quote: "4. (1) A person may process the personal data of a Data Principal only in accordance with the provisions of this Act and for a lawful purpose,— (a) for which the Data Principal has given her consent; or (b) for certain legitimate uses."
+      - ref: Act s.6(1)
+        source: ACT p.5
+        quote: "6. (1) The consent given by the Data Principal shall be free, specific, informed, unconditional and unambiguous with a clear affirmative action, and shall signify an agreement to the processing of her personal data for the specified purpose and be limited to such personal data as is necessary for such specified purpose."
+    basis: our reading
+    class: A
+    scored: false
+    weight: 0
+    sources: [runtime]
+    pass_if:
+      all:
+        - {path: runtime.trackers_before_action, op: empty}
+        - {path: runtime.tracking_cookies_before_action, op: empty}
+    fix: >-
+      Load no tracker until the visitor has made a choice. Seen before any choice:
+      trackers {runtime.trackers_before_action.host}; tracking cookies
+      {runtime.tracking_cookies_before_action.name}. A person must judge whether these
+      process personal data and whether a legitimate use (s.7) applies.
+
+  - id: C2
+    version: 1
+    title: When trackers are present, the site asks for consent through an action by the user
+    legal:
+      - ref: Act s.6(1)
+        source: ACT p.5
+        quote: "free, specific, informed, unconditional and unambiguous with a clear affirmative action"
+      - ref: Act s.6(10)
+        source: ACT p.6
+        quote: "(10) Where a consent given by the Data Principal is the basis of processing of personal data and a question arises in this regard in a proceeding, the Data Fiduciary shall be obliged to prove that a notice was given by her to the Data Principal and consent was given by such Data Principal to the Data Fiduciary in accordance with the provisions of this Act and the rules made thereunder."
+    basis: our reading
+    class: A
+    scored: true
+    weight: 2
+    sources: [runtime, consent]
+    applies_if: {path: runtime.trackers_before_action, op: not_empty}
+    pass_if:
+      all:
+        - {path: consent.banner_found, op: eq, value: true}
+        - {path: consent.banner.affirmative_action, op: eq, value: true}
+    fix: >-
+      Trackers load ({runtime.trackers_before_action.host}) but no consent request that
+      needs a clear action by the visitor was found. Ask for consent with a real choice
+      before loading them; a notice-only banner ("by continuing you agree") is not enough.
