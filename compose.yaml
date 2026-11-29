@@ -135,7 +135,7 @@ services:
       retries: 10
 
   # The egress proxy (2.5): refuses private, loopback, link-local and metadata
-  # addresses, and every port but 80 and 443. Its port is published nowhere.
+  # addresses, and every port but 80 and 443. Its port is published on localhost only.
   proxy:
     image: ubuntu/squid:7.2-26.04_stable
     entrypoint: ["/usr/sbin/squid-gnutls", "-N", "-f", "/etc/squid/squid.conf"]
@@ -147,6 +147,10 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 512m
+    # localhost only, for dpdp audit / dpdp collect on this machine (task 2.6):
+    #   docker compose up -d proxy; uv run dpdp audit <url> --proxy http://127.0.0.1:3128
+    ports:
+      - "127.0.0.1:${DPDP_PROXY_PORT:-3128}:3128"
     volumes:
       - ./deploy/squid/squid.conf:/etc/squid/squid.conf:ro
       - ./deploy/squid/local.conf:/etc/squid/local.conf:ro

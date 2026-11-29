@@ -30,6 +30,7 @@ Every page load, in every visit, passes one function (`Visit._gate`) **before** 
 | 3 s between loads | The gate sleeps until 3 s after the previous load. |
 | 5-minute limit | Checked before each load; every browser timeout is cut to the time left. A watchdog timer also kills the Playwright driver and browser processes at the deadline, because a page running `while(true){}` can hang `page.title()` for ever. Ends as `failed: time`. |
 | deny list | Domains in `data/deny-list.txt` (not in git; `#` comments; a domain also covers its subdomains) end the scan as `denied` before any request. The collector reads the file itself when no list is passed, so no caller can skip it (`dpdp_lens/denylist.py`, shared with the API). |
+| request forgery (task 2.6) | Every page load and redirect hop, robots.txt and its redirects, every sub-resource and WebSocket: no private or internal address, name or port (`screen`, with `urlcheck.py`). A refusal, or the proxy's, goes to `blocked.jsonl` and from there to the audit log; a refused first page ends the scan as `failed: request forgery`. See `request-forgery.md`. |
 | no form submit | A navigation that is not a GET is never sent, in the page or in any iframe. |
 | documents over 10 MB | Refused by their declared size before the browser sees them (see limits below). |
 

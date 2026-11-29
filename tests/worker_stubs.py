@@ -33,6 +33,21 @@ def broken_scan(url, out, options):
     raise RuntimeError("the fake scan broke")
 
 
+def blocked_scan(url, out, options):
+    """Refused two requests as request forgery, as the collector records them, then
+    broke. One record carries a word the audit log does not know; one line is cut."""
+    records = [
+        {"stage": "collector", "kind": "redirect", "reason": "private-address",
+         "address_type": "link-local", "url": "http://169.254.169.254/"},
+        {"stage": "proxy", "kind": "robots", "reason": "private-address",
+         "address_type": None, "url": "http://rebind.example.test/robots.txt"},
+        {"stage": "proxy", "kind": "subresource", "reason": "<a site's words>"},
+    ]  # fmt: skip
+    lines = [json.dumps(r) for r in records] + ['{"stage": "coll']
+    (out / "blocked.jsonl").write_text("\n".join(lines))
+    raise RuntimeError("the fake scan broke")
+
+
 def serve(url, root, name):
     """A worker process for the kill test: takes jobs and hangs on them."""
     from dpdp_lens.worker import Worker

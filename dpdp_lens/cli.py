@@ -1,4 +1,5 @@
 import argparse
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -13,8 +14,14 @@ def _scan_setup(args):
     host = urlsplit(args.url).hostname or "site"
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out = Path(args.out or f"evidence/scans/{stamp}-{host}")
-    # No deny list passed: the collector reads data/deny-list.txt itself.
-    return out, {"proxy": args.proxy, "site": site_facts(host)}
+    if args.no_proxy:
+        from dpdp_lens.collect.collector import NO_PROXY_WARNING
+
+        print(NO_PROXY_WARNING, file=sys.stderr)
+    # No deny list passed: the collector reads data/deny-list.txt itself. Without
+    # --proxy or --no-proxy the collector refuses to start.
+    options = {"proxy": args.proxy, "no_proxy": args.no_proxy}
+    return out, options | {"site": site_facts(host)}
 
 
 def collect_command(args):
@@ -144,6 +151,21 @@ def serve_command(args):
     uvicorn.run(create_app(), host=args.host, port=args.port, proxy_headers=False)
 
 
+def proxy_options(command):
+    """--proxy, or an explicit --no-proxy: a scan never runs without one of them."""
+    way = command.add_mutually_exclusive_group(required=True)
+    way.add_argument(
+        "--proxy",
+        help="send every browser request through this egress proxy "
+        "(after docker compose up -d proxy: http://127.0.0.1:3128)",
+    )
+    way.add_argument(
+        "--no-proxy",
+        action="store_true",
+        help="scan without a proxy; private addresses are then not fully blocked",
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="dpdp")
     parser.add_argument("--version", action="version", version=__version__)
@@ -156,9 +178,7 @@ def main(argv=None):
     collect.add_argument(
         "--out", help="scan folder (default: evidence/scans/<time>-<host>)"
     )
-    collect.add_argument(
-        "--proxy", help="send every browser request through this proxy"
-    )
+    proxy_options(collect)
     run = commands.add_parser(
         "audit",
         help="scan a site, apply the rules, write report.json and report.html",
@@ -167,7 +187,7 @@ def main(argv=None):
     run.add_argument(
         "--out", help="scan folder (default: evidence/scans/<time>-<host>)"
     )
-    run.add_argument("--proxy", help="send every browser request through this proxy")
+    proxy_options(run)
     run.add_argument(
         "--fail-on",
         choices=("serious", "any", "none"),

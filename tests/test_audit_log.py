@@ -185,6 +185,43 @@ def test_scans_submitted_and_refused_are_logged(app, tmp_path):
     assert "blocked.test" not in str(log(app))  # no site names in the log
 
 
+FORGERY = {  # task 2.6: URL -> (reason, kind of address) in the scan-refused row
+    "http://localhost/": ("internal-name", None),
+    "http://127.0.0.1/": ("private-address", "loopback"),
+    "http://2130706433/": ("private-address", "loopback"),  # 127.0.0.1 in decimal
+    "http://169.254.169.254/latest/meta-data/": ("private-address", "link-local"),
+    "http://db/": ("internal-name", None),
+    "http://host.docker.internal/": ("internal-name", None),
+    "http://[::1]/": ("private-address", "loopback"),
+    "http://[::ffff:127.0.0.1]/": ("private-address", "loopback"),
+    "http://[64:ff9b::a9fe:a9fe]/": ("private-address", "private"),  # NAT64 metadata
+    "http://private.example.test/": ("private-address", "private"),  # DNS: 10.0.0.5
+    "http://two.example.test/": ("private-address", "loopback"),  # public + 127.0.0.1
+    "https://a.test:8443/": ("bad-port", None),
+}
+
+
+def test_sec_ssrf_01_to_09_api_refuses_forgery_and_logs_why(app, monkeypatch):
+    a = sign_up(app, "a@example.test")
+    me = user_id(app, "a@example.test")
+    for url in FORGERY:
+        r = submit(a, url)
+        assert r.status_code == 400, url
+        assert "detail" in r.json() and "Traceback" not in r.text
+    monkeypatch.setattr("dpdp_lens.collect.urlcheck.resolve", lambda host: [])
+    assert submit(a, "https://gone.example.test/").status_code == 400
+    assert sql(app, "SELECT count(*) FROM scans")[0][0] == 0
+    rows = log(app, "scan-refused")
+    assert [(r["detail"]["reason"], r["detail"].get("address_type")) for r in rows] == [
+        *FORGERY.values(),
+        ("no-address", None),
+    ]
+    assert all(r["actor_user_id"] == me and r["target"] is None for r in rows)
+    text_of_log = str(log(app))
+    for host in ("private.example.test", "two.example.test", "gone", "a.test"):
+        assert host not in text_of_log  # the kind of address, never the site
+
+
 def test_report_and_evidence_views_and_other_users_scans_are_logged(app):
     a, b = sign_up(app, "a@example.test"), sign_up(app, "b@example.test")
     scan = submit(a).json()["id"]

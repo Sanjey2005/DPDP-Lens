@@ -11,7 +11,11 @@ DPDP-Lens audits Indian websites, and a few Android apps, against India's Digita
 ```
 uv sync
 uv run pytest
+docker compose up -d proxy   # the egress proxy, on 127.0.0.1:3128
+uv run dpdp audit <url> --proxy http://127.0.0.1:3128
 ```
+
+A scan needs the proxy, which refuses private and internal addresses; `--no-proxy` scans without it and warns that they are then not fully blocked.
 
 ## Plan
 

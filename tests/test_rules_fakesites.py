@@ -224,8 +224,9 @@ def test_audit_command_exit_code(tmp_path, monkeypatch, capsys, name, code):
             lambda url, out, **o: real(url, out, **{**o, **scan_options(web, name)}),
         )
         got = main(
-            ["audit", home(name), "--out", str(tmp_path), "--fail-on", "serious"]
-        )
+            ["audit", home(name), "--out", str(tmp_path), "--fail-on", "serious",
+             "--proxy", web.proxy_url]
+        )  # fmt: skip
     assert got == code
     said = capsys.readouterr().out
     assert "not legal advice" in said

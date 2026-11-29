@@ -16,7 +16,8 @@ Every action on the platform adds one row to `audit_log`: when, who (`actor_user
 | `sign-out` | sign-out with a session cookie | actor: the session's user, if it still existed |
 | `csrf-refused` | a state-changing request without the right anti-forgery token | `method`, `route` (the template, e.g. `/api/scans/{scan_id}`, never the raw path) |
 | `scan-submitted` | a scan is queued | target: the scan id |
-| `scan-refused` | a bad URL, a site on the deny list, over the daily limit | `reason`: `bad-url`, `deny-list`, `daily-limit` |
+| `scan-refused` | a bad URL, request forgery (task 2.6), a site on the deny list, over the daily limit | `reason`: `bad-url`, `bad-port`, `internal-name`, `private-address`, `no-address`, `deny-list`, `daily-limit`; `address_type` (`loopback`, `link-local`, `private`, ...) when an address was seen |
+| `request-blocked` | a scan's request refused as request forgery, by the collector or the proxy (task 2.6, `request-forgery.md`); written by the worker | actor: the scan's owner; target: the scan id; `reason` as above, `stage` (`collector`, `proxy`), `kind` (`navigation`, `redirect`, `websocket`, `subresource`, `robots`), `address_type`; never a URL |
 | `not-found` | a scan that is not the user's (or does not exist), or an evidence file that is not there | target: the scan id asked for; `route`: `status`, `report`, `evidence`, `delete` |
 | `report-viewed` | a report is sent | target: the scan id |
 | `report-refused` | the report is not ready yet (404) | target: the scan id; `reason`: `not-ready` |

@@ -14,7 +14,7 @@ import pytest
 from fakesites.server import COOKIE_SENTINEL, FakeWeb, load_sites, load_trackers
 from test_fakesites import ANSWERS, home
 
-from dpdp_lens.collect import Collector, Limits, collect
+from dpdp_lens.collect import Collector, Limits, Refused, collect
 from dpdp_lens.engine import evaluate
 from dpdp_lens.facts import Facts
 from dpdp_lens.rules import load_rules
@@ -555,3 +555,21 @@ def test_sec_brw_09_webrtc_finds_no_candidate_address(fake_web, tmp_path):
             })"""
         )
     assert candidates == []
+
+
+def test_a_robots_txt_refused_as_forgery_is_not_fetched_again(tmp_path):
+    """Task 2.6 review: a robots.txt refused (its redirect went to a private address, or
+    the proxy refused it) is kept as "everything disallowed" for that origin."""
+    c = Collector("http://a.test/", tmp_path, proxy="http://127.0.0.1:9")  # never used
+    fetched = []
+
+    def refused_robots(origin):
+        fetched.append(origin)
+        raise Refused("request forgery: robots refused: private-address")
+
+    c._fetch_robots = refused_robots
+    with pytest.raises(Refused):
+        c.robots_allows("http://a.test/one")
+    assert c.robots_allows("http://a.test/two") is False
+    assert fetched == ["http://a.test"]
+    assert c.robots["http://a.test"] == {"status": None, "rules": None}

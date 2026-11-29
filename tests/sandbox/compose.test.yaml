@@ -3,6 +3,9 @@
 #   routed on the internet); the proxy loses its real outside route, so no test can
 #   reach a real website;
 # - the proxy allows that range (deploy/squid/test-fake-web.conf);
+# - a test DNS server (tests/sandbox/fakedns.py) answers every name the proxy and the
+#   collector look up, including names that change their answer (DNS rebinding, task
+#   2.6); it never forwards a question, so no test asks a real DNS server;
 # - no host ports, no private data mounts, a throwaway image tag.
 x-test-image: &test-image
   build: .
@@ -20,6 +23,11 @@ services:
       - evidence:/app/evidence:ro
   worker:
     <<: *test-image
+    environment:
+      # The collector's own check asks the test DNS server, and allows the fake site's
+      # range, as the test proxy does.
+      DPDP_DNS_SERVER: testdns
+      DPDP_ALLOW_NETWORKS: ${DPDP_SANDBOX_SUBNET:?}
     volumes: !override
       - evidence:/app/evidence
   browser:
@@ -28,21 +36,45 @@ services:
       sandbox:
         aliases: [private.example.test]  # a public-looking name for a private address
   proxy:
+    ports: !reset []
     volumes: !override
       - ./deploy/squid/squid.conf:/etc/squid/squid.conf:ro
       - ./deploy/squid/test-fake-web.conf:/etc/squid/local.conf:ro
+    # Squid asks the test DNS server, nothing else (dns_nameservers). Its address changes
+    # per run, so the line is written at start into a small tmpfs of the tests (Squid's
+    # user may write there); test-fake-web.conf includes it.
+    entrypoint: ["sh", "-c", "echo 'dns_nameservers ${DPDP_SANDBOX_DNS_IP:?}' > /dpdp-test/dns.conf && exec /usr/sbin/squid-gnutls -N -f /etc/squid/squid.conf"]
+    tmpfs:
+      - /dpdp-test:size=64k,mode=1777
     networks: !override [sandbox, fakeweb]
+    depends_on: [testdns]
   fakesite:
     <<: *test-image
-    command: ["python", "-m", "http.server", "80", "--directory", "/site"]
+    command: ["python", "/sandbox/fakesite.py", "/sandbox/site"]
     read_only: true
     cap_drop: [ALL]
     volumes:
-      - ./tests/sandbox/site:/site:ro
+      - ./tests/sandbox:/sandbox:ro
     networks:
       fakeweb:
         ipv4_address: ${DPDP_SANDBOX_SITE_IP:?}
         aliases: [shop.example.test]
+  testdns:
+    <<: *test-image
+    # NAME=IP, or NAME=IP1,IP2: IP1 to the first question, IP2 to every later one.
+    command: ["python", "/sandbox/fakedns.py", "53",
+              "shop.example.test=${DPDP_SANDBOX_SITE_IP:?}",
+              "private.example.test=10.0.0.5",
+              "rebind-squid.example.test=${DPDP_SANDBOX_SITE_IP:?},127.0.0.1",
+              "rebind-scan.example.test=${DPDP_SANDBOX_SITE_IP:?},127.0.0.1"]
+    read_only: true
+    cap_drop: [ALL]
+    volumes:
+      - ./tests/sandbox:/sandbox:ro
+    networks:
+      fakeweb:  # a fixed address for Squid's dns_nameservers
+        ipv4_address: ${DPDP_SANDBOX_DNS_IP:?}
+      sandbox: {}  # the workers ask it by name
 
 networks:
   fakeweb:

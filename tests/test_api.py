@@ -177,6 +177,20 @@ def test_a_user_over_the_daily_limit_is_refused(app):
     assert submit(a).status_code == 201
 
 
+def test_the_daily_limit_comes_before_the_dns_question(app, monkeypatch):
+    """Task 2.6 review: a user over the limit cannot make the API ask DNS."""
+    asked = []
+    monkeypatch.setattr(
+        "dpdp_lens.collect.urlcheck.resolve",
+        lambda host: asked.append(host) or ["100.0.0.1"],
+    )
+    a = sign_up(app, "a@example.test")
+    assert submit(a, "https://first.test/").status_code == 201
+    sql(app, "UPDATE users SET daily_scan_limit = 1")
+    assert submit(a, "https://second.test/").status_code == 429
+    assert asked == ["first.test"]
+
+
 def test_scan_url_basic_checks(app):
     a = sign_up(app, "a@example.test")
     for bad in (
@@ -185,7 +199,6 @@ def test_scan_url_basic_checks(app):
         "https://",
         "a.test",
         "http://[::1",
-        "http://[::1]/",  # not a plain host name; IP checks are task 2.6
         # Parsed differently by Python and Chromium, so refused outright.
         "http://example.com\\@other.org/",
         "http://exa%6dple.com/",
@@ -193,7 +206,6 @@ def test_scan_url_basic_checks(app):
         "http://exa mple.com/",
         "http://example.com\t/",
         "http://exam\x00ple.com/",
-        "http://under_score.test/",
         "http://a.test:99999/",
     ):
         assert submit(a, bad).status_code == 400, bad
@@ -202,10 +214,10 @@ def test_scan_url_basic_checks(app):
 
 def test_the_canonical_url_and_host_are_stored_and_checked(app, tmp_path):
     a = sign_up(app, "a@example.test")
-    url = "https://user:pw@Shop.Example.TEST.:8443/x?q=1#frag"
+    url = "https://user:pw@Shop.Example.TEST.:443/x?q=1#frag"
     assert submit(a, url).status_code == 201
     assert sql(app, "SELECT s.target_url, j.site_host FROM scans s JOIN jobs j"
-               " ON j.scan_id = s.id") == [("https://shop.example.test:8443/x?q=1",
+               " ON j.scan_id = s.id") == [("https://shop.example.test/x?q=1",
                                             "example.test")]  # fmt: skip
     assert submit(a, "http://bücher.test").status_code == 201
     assert ("http://xn--bcher-kva.test/",) in sql(app, "SELECT target_url FROM scans")
