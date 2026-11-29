@@ -17,7 +17,9 @@ Updated Sun 29 Nov 2026, evening. The orchestrator chat keeps this block current
 - **Phase 0 still open:** 0.5 legal reading part 2, 0.6 mentor update (You), 0.7 site sample, 0.8 threat model.
 - **Next:** finish Phase 0, then Phase 1 from task 1.1.
 - **Done Sun 29 Nov:** 0.8 threat model (`docs/threat-model.md`, 68 rows; its plan gaps are listed there), 1.1 rule engine (merged). 0.7 drafted: `data/sites.csv` + rebuild files in `data/sampling/` (both git-ignored), method in `docs/sampling.md`; waits for your review.
-- **Running:** 0.5, 1.2, 1.7, 1.11.
+- **Done Sun 29 Nov (later):** 0.5 catalogue v0.1 (`docs/obligations.md`). Merged, waiting only for your check at Checkpoint 1: 1.2 fake sites, 1.7 policy patterns (real policies in git-ignored `data/policies/`). 1.11 report page merged; its final check waits for 1.10.
+- **Checkpoint 1 items and decisions made on your behalf:** `docs/checkpoints.md`.
+- **Running:** 1.3, 1.8.
 - **Owner answers (Sun 29 Nov):** smoke-test sites for 1.3 and Checkpoint 1: india.gov.in, flipkart.com, thehindu.com, plus stotradhwani.com (the owner's own site). Real policies for 1.7: those four plus practo.com and byjus.com, policy page only, kept out of git, tests using them skip in CI. Sectors: e-commerce, banking/fintech, insurance, health, edtech, travel, news/media, telecom, food delivery, government services.
 - **Waiting on you:** 0.6; the "You" checks of 0.7, 1.2, 1.7, 1.8 (saved for Checkpoint 1); a Groq key by Sun 6 Dec (3.6).
 - **GitHub:** holds the first commit only. You push at checkpoints. CI has not run there yet.
@@ -296,7 +298,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [x] **0.4 Legal reading, part 1** · Claude (opus · xhigh, read-only) · done and checked Sun 29 Nov
   From the official Act and Rules text: commencement dates, and the clauses behind the notice, consent and children checks (N, C, K).
   **Done when:** each of those checks has a verbatim quote with source and page; the dates table names its source; anything not found in the official text is marked unverified.
-- [ ] **0.5 Legal reading, part 2, and catalogue v0.1** · Claude (opus · high, read-only) · needs 0.4
+- [x] **0.5 Legal reading, part 2, and catalogue v0.1** · Claude (opus · high, read-only) · needs 0.4
   The same for retention, breach, security and rights (R, B, S, and N5, N8, N9), the not-checkable list with reasons, and the assembled `docs/obligations.md`.
   **Done when:** every check in section 7 has a quote and source, or is marked unverified.
 - [ ] **0.6 Mentor update and a law reviewer** · You · not blocking
