@@ -1,6 +1,7 @@
 # Never commit (CLAUDE.md rule 6)
 data/sites.csv
 data/sampling/
+data/policies/
 evidence/
 results/raw/
 data/apks/

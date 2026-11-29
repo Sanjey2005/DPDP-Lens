@@ -16,7 +16,10 @@ Updated Sun 29 Nov 2026, evening. The orchestrator chat keeps this block current
 - **On `main`, not pushed:** project skeleton (0.2), literature survey (0.3), legal reading part 1 (0.4).
 - **Phase 0 still open:** 0.5 legal reading part 2, 0.6 mentor update (You), 0.7 site sample, 0.8 threat model.
 - **Next:** finish Phase 0, then Phase 1 from task 1.1.
-- **Waiting on you:** 0.6; three real sites to use as the smoke test in task 1.3; a Groq key by Sun 6 Dec (3.6).
+- **Done Sun 29 Nov:** 0.8 threat model (`docs/threat-model.md`, 68 rows; its plan gaps are listed there), 1.1 rule engine (merged). 0.7 drafted: `data/sites.csv` + rebuild files in `data/sampling/` (both git-ignored), method in `docs/sampling.md`; waits for your review.
+- **Running:** 0.5, 1.2, 1.7, 1.11.
+- **Owner answers (Sun 29 Nov):** smoke-test sites for 1.3 and Checkpoint 1: india.gov.in, flipkart.com, thehindu.com, plus stotradhwani.com (the owner's own site). Real policies for 1.7: those four plus practo.com and byjus.com, policy page only, kept out of git, tests using them skip in CI. Sectors: e-commerce, banking/fintech, insurance, health, edtech, travel, news/media, telecom, food delivery, government services.
+- **Waiting on you:** 0.6; the "You" checks of 0.7, 1.2, 1.7, 1.8 (saved for Checkpoint 1); a Groq key by Sun 6 Dec (3.6).
 - **GitHub:** holds the first commit only. You push at checkpoints. CI has not run there yet.
 
 ---
@@ -301,13 +304,13 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [ ] **0.7 Site sample** · Claude (sonnet · high) drafts, You confirm
   `data/sites.csv` (kept out of git): 150 sites, 10 sectors × 15, with domain, name, sector and a child-directed flag. The selection method goes in `docs/sampling.md`. Flags 10 dev sites and 50 test sites, chosen at random within sector with a fixed seed.
   **Done when:** the file validates (unique domains, sector counts) and you have read and agreed the list.
-- [ ] **0.8 Threat model and responsible-scanning policy** · Claude (opus · high)
+- [x] **0.8 Threat model and responsible-scanning policy** · Claude (opus · high)
   `docs/threat-model.md`: untrusted pages, request forgery, hostile page content reaching the dashboard, queue abuse, data isolation, evidence store, audit-log tampering, and abuse of the public instance. Each threat gets a control and the ID of a test to be written later.
   **Done when:** every threat row has a control and a planned test ID.
 
 ### Phase 1 — Website auditor core (Mon 30 Nov – Thu 3 Dec)
 
-- [ ] **1.1 Facts contract, rule schema, rule engine** · Claude (opus · high)
+- [x] **1.1 Facts contract, rule schema, rule engine** · Claude (opus · high)
   The typed "facts" that collectors produce; the YAML rule schema (ID, version, legal reference and quote, class, evidence needed, condition, weight, fix text); a loader that validates rules; an evaluator giving the four verdicts with evidence links; the option to switch any evidence source off; the `report.json` shape. Three rules encoded end to end on made-up facts.
   **Done when:** schema tests and one known-answer test per rule pass, including a run with a source switched off.
 - [ ] **1.2 Fake-site set with an answer table** · Claude (sonnet · high) · needs 1.1
