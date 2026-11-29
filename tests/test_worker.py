@@ -147,8 +147,9 @@ def test_eight_workers_take_each_job_once(dburl, tmp_path):
 
 
 def test_killed_worker_job_is_picked_up_again(dburl, tmp_path):
-    # A 1 s limit, so the reaper's margin (limit + grace + stale) is short in the test.
-    [scan] = add_scans(dburl, ["https://killed.test/"], time_limit_seconds=1)
+    # A normal limit: a 1 s one also bound worker-b's own attempt, and a spawned child
+    # can take longer than that just to start on a loaded machine.
+    [scan] = add_scans(dburl, ["https://killed.test/"], time_limit_seconds=30)
     a = multiprocessing.get_context("spawn").Process(
         target=worker_stubs.serve, args=(dburl, str(tmp_path), "worker-a")
     )
@@ -159,6 +160,10 @@ def test_killed_worker_job_is_picked_up_again(dburl, tmp_path):
     a.join()
     orphan = int(next(tmp_path.glob("scan-*/pid")).read_text())
     wait_for(lambda: not alive(orphan), timeout=10)  # its scan stopped with it
+    # Stand in for the time passing: the dead worker's lock is older than the reaper's
+    # margin (limit + grace + stale) and its heartbeat is stale.
+    sql(dburl, "UPDATE jobs SET locked_at = now() - interval '1 hour',"
+        " heartbeat_at = now() - interval '1 hour' WHERE scan_id = :s", s=scan)  # fmt: skip
 
     b = Worker(dburl, tmp_path, name="worker-b", scan=worker_stubs.quick_scan,
                stale_s=1, grace_s=0.5, **FAST)  # fmt: skip
