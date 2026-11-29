@@ -23,3 +23,7 @@ dist/
 .idea/
 .vscode/
 groq_keys.txt
+
+# Model weights (task 3.5): downloaded by `python -m dpdp_lens.policy.models`, never committed
+.cache/
+*.onnx
