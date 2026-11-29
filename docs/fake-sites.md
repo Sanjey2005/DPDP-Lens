@@ -23,6 +23,7 @@ def test_something(fake_web, playwright):
 
 - A site is `https://<name>.test/` (`http-only` is `http://http-only.test/`). Plain HTTP on the others redirects to HTTPS.
 - Nothing is forwarded. An unknown host gets 502; a request that skips the proxy gets 400.
+- `CONNECT` to port 80 opens a plain-HTTP tunnel (no TLS). Playwright's own HTTP client, used for robots.txt and by the collector's gate, sends `http://` requests that way.
 - HTTPS uses a self-signed certificate made at start-up with the `openssl` command; no key is in git.
 - `fake_web.log` lists every request: method, scheme, host, path (no query), body size, user agent.
 - Every cookie value contains `fake-cookie-value-do-not-store` (`COOKIE_SENTINEL`), so a test can prove no evidence file holds a value. The `consent` cookie of the banner is the one exception (`accept` / `reject`).
