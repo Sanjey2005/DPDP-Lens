@@ -8,6 +8,7 @@ data/sites.csv
 data/deny-list.txt
 data/sampling/
 data/policies/
+data/labels/
 data/apks/
 *.apk
 *.pdf

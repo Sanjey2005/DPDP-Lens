@@ -24,7 +24,11 @@ from dpdp_lens import report as report_page
 from dpdp_lens.api import ScanRequest, auth, inside_root
 
 HERE = Path(__file__).parent
-STYLES = {"app.css": HERE / "static" / "app.css", "report.css": report_page.CSS}
+STYLES = {
+    "app.css": HERE / "static" / "app.css",
+    "label.css": HERE / "static" / "label.css",  # the labelling pages (task 3.2)
+    "report.css": report_page.CSS,
+}
 
 # On every response, API included (evidence files keep their own, stricter policy). No
 # script from anywhere, nothing from another origin, never inside another site's frame.

@@ -3,6 +3,7 @@ data/sites.csv
 data/deny-list.txt
 data/sampling/
 data/policies/
+data/labels/
 evidence/
 results/raw/
 data/apks/
