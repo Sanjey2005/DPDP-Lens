@@ -14,7 +14,8 @@ Server-rendered pages on the same FastAPI app as the API (`uv run dpdp serve`, t
 | `GET /scans/new`, `POST /scans` | submit a URL; on success, to its progress page |
 | `GET /scans/{id}` | progress: status, times, score, why it failed; reloads every 3 seconds while queued or running |
 | `GET /scans/{id}/report` | the report, the same one `dpdp audit` writes, inside the site layout |
-| `GET /static/app.css`, `/static/report.css` | our two style sheets, by name (nothing else is served from there) |
+| `GET /static/app.css`, `/static/report.css`, `/static/label.css` | our style sheets, by name (nothing else is served from there) |
+| `/label...` | the labelling pages, see `labelling.md` (task 3.2) |
 
 A refusal (bad URL, deny list, daily limit, wrong password, bad invite, too many sign-ins) shows the form again with the API's own message and status. Someone else's scan, or one that does not exist, gives a "Not found" page (404). A signed-out visitor to any scan page is sent to sign-in (303).
 

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{#- Blind labelling (test set). This page is built without the report: nothing here may
+    depend on, link to or be named after a tool result. Its one stylesheet (label.css) and its
+    navigation (label_nav.html) are free of such words too; a test scans for them. -#}
+{% block title %}Blind labelling · DPDP-Lens{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="/static/label.css">
+{%- endblock %}
+{% block nav %}{% include "label_nav.html" %}{% endblock %}
+{% block disclaimer %}<p class="disclaimer">Labels are a person's reading of the codebook. Not legal advice.</p>{% endblock %}
+{% block content %}
+<main>
+<h1>Label <code>{{ scan.domain }}</code></h1>
+<p class="notice"><strong>Blind mode.</strong> Decide each check yourself, by the codebook, from the saved text and screenshots below and from your own visit to the site. This page holds no tool result. Codebook version <code>{{ version }}</code>.</p>
+{%- if saved is not none %}
+<p class="lbl-ok" role="status">Saved {{ saved }} label{{ "" if saved == 1 else "s" }}.</p>
+{%- endif %}
+
+<h2>Saved policy text</h2>
+{%- for p in policies %}
+<p class="hint">From <code>{{ p.page }}</code></p>
+<pre class="lbl-text">{{ p.text }}</pre>
+{%- if p.cut %}<p class="hint">Cut here: the saved text is longer.</p>{% endif %}
+{%- else %}
+<p>No policy text was saved for this site.</p>
+{%- endfor %}
+
+<h2>Screenshots</h2>
+{%- for s in shots %}
+<figure>
+  <img src="{{ s.href }}" alt="Screenshot of {{ s.page }}">
+  <figcaption class="hint"><code>{{ s.page }}</code> · {{ s.visit }}</figcaption>
+</figure>
+{%- else %}
+<p>No screenshot was saved for this site.</p>
+{%- endfor %}
+
+<h2>Your labels</h2>
+{%- if not checks %}
+<p class="error" role="alert">The codebook file was not found, so there are no questions to show.</p>
+{%- else %}
+<p class="hint">Answer the checks you can; leave the others empty and come back. Saving again replaces your earlier answer for a check.</p>
+<form method="post" action="/label/{{ scan.id }}/blind">
+  <input type="hidden" name="csrf_token" value="{{ me.csrf_token }}">
+  {%- for c in checks %}
+  {%- set p = prior.get(c.id, {}) %}
+  <fieldset class="lbl-check">
+    <legend><span class="lbl-id">{{ c.id }}</span> {{ c.title }}</legend>
+    <details class="lbl-book"><summary>Codebook</summary>
+      <ul>{% for line in c.lines %}<li>{{ line }}</li>{% endfor %}</ul>
+    </details>
+    <div class="lbl-opts">
+      {%- for a in answers %}
+      <label><input type="radio" name="answer_{{ c.id }}" value="{{ a }}"{{ " checked" if p.get("answer") == a }}> {{ a }}</label>
+      {%- endfor %}
+    </div>
+    <div class="lbl-opts">
+      <span>Found in:</span>
+      {%- for f in found_in %}
+      <label><input type="checkbox" name="found_{{ c.id }}" value="{{ f }}"{{ " checked" if f in p.get("found_in", "").split("+") }}> {{ f }}</label>
+      {%- endfor %}
+    </div>
+    <div class="lbl-fields">
+      <label>Page where you saw the proof <input type="text" name="evidence_url_{{ c.id }}" maxlength="1000" value="{{ p.get('evidence_url', '') }}"></label>
+      <label>Evidence: a short exact quote, a request domain, a cookie name <input type="text" name="evidence_{{ c.id }}" maxlength="1000" value="{{ p.get('evidence', '') }}"></label>
+      <label>Notes <input type="text" name="notes_{{ c.id }}" maxlength="1000" value="{{ p.get('notes', '') }}"></label>
+    </div>
+  </fieldset>
+  {%- endfor %}
+  <button type="submit">Save labels</button>
+</form>
+{%- endif %}
+</main>
+{% endblock %}

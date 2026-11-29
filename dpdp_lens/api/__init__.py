@@ -300,8 +300,9 @@ def create_app(
                 checks.setdefault(check_id, {})[verdict] = n
         return {"study_scans": scans, "checks": checks}
 
-    from dpdp_lens.api import pages  # the web pages call the handlers above
+    from dpdp_lens.api import labelling, pages  # the web pages call the handlers above
 
     app.middleware("http")(pages.security_headers)
     pages.add_pages(app, submit_scan, list_scans, scan_status, scan_report)
+    labelling.add_labelling(app, scan_report)
     return app

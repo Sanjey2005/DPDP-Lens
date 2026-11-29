@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{#- The list of my finished scans to label. Like the blind page: no score, no report link. -#}
+{% block title %}Labelling · DPDP-Lens{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="/static/label.css">
+{%- endblock %}
+{% block nav %}{% include "label_nav.html" %}{% endblock %}
+{% block disclaimer %}<p class="disclaimer">Labels are a person's reading of the codebook. Not legal advice.</p>{% endblock %}
+{% block content %}
+<main>
+<h1>Labelling</h1>
+<p>Pick a finished scan of your own. Test-set sites are labelled blind only; assisted labelling is offered for dev-set sites. Your labels are saved to a private file on this server. See <code>docs/labelling-codebook.md</code>.</p>
+{%- if scans %}
+<table class="lbl-sites">
+  <thead><tr><th>Site</th><th>Set</th><th>Scanned</th><th>Label</th></tr></thead>
+  <tbody>
+  {%- for s in scans %}
+    <tr>
+      <td><code>{{ s.domain }}</code></td>
+      <td>{{ s.split }}</td>
+      <td>{{ s.created_at.strftime("%Y-%m-%d %H:%M %Z") }}</td>
+      <td>
+        {%- for m in s.modes %}
+        <a href="/label/{{ s.id }}/{{ m }}">{{ m }}</a> ({{ s.counts[m] }} of {{ total }} saved){{ " · " if not loop.last }}
+        {%- endfor %}
+      </td>
+    </tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{%- else %}
+<p>No finished scans yet.</p>
+{%- endif %}
+</main>
+{% endblock %}

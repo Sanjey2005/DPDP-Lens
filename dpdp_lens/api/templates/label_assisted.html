@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{#- Assisted labelling (dev set): the report's own check cards, each with a right / wrong mark. -#}
+{% from "report_body.html.j2" import card with context %}
+{% block title %}Assisted labelling · DPDP-Lens{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="/static/label.css">
+<link rel="stylesheet" href="/static/report.css">
+{%- endblock %}
+{% block content %}
+<div class="report">
+<h1>Label <code>{{ scan.domain }}</code> (assisted)</h1>
+<p class="notice"><strong>Assisted mode, dev sites only.</strong> The tool's answer is shown. Mark it right or wrong by the codebook; if wrong, say what the answer should be. Dev labels are never reported as accuracy. Codebook version <code>{{ version }}</code>.</p>
+{%- if saved is not none %}
+<p class="lbl-ok" role="status">Saved {{ saved }} label{{ "" if saved == 1 else "s" }}.</p>
+{%- endif %}
+<form method="post" action="/label/{{ scan.id }}/assisted">
+  <input type="hidden" name="csrf_token" value="{{ me.csrf_token }}">
+  {%- for c, q in items %}
+  {%- set p = prior.get(c.id, {}) %}
+  <section class="lbl-check">
+    {{ card(c) }}
+    <details class="lbl-book"><summary>Codebook</summary>
+      <ul>{% for line in q.lines %}<li>{{ line }}</li>{% endfor %}</ul>
+    </details>
+    <div class="lbl-opts">
+      <label><input type="radio" name="right_{{ c.id }}" value="right"{{ " checked" if p.get("tool_correct") == "yes" }}> The tool is right</label>
+      <label><input type="radio" name="right_{{ c.id }}" value="wrong"{{ " checked" if p.get("tool_correct") == "no" }}> The tool is wrong</label>
+    </div>
+    <div class="lbl-fields">
+      <label>If wrong, the correct answer
+        <select name="answer_{{ c.id }}">
+          <option value="">(not given)</option>
+          {%- for a in answers %}
+          <option value="{{ a }}"{{ " selected" if p.get("tool_correct") == "no" and p.get("answer") == a }}>{{ a }}</option>
+          {%- endfor %}
+        </select>
+      </label>
+      <label>Note <input type="text" name="notes_{{ c.id }}" maxlength="1000" value="{{ p.get('notes', '') }}"></label>
+    </div>
+  </section>
+  {%- else %}
+  <p>The codebook file was not found, or the report has no check it covers.</p>
+  {%- endfor %}
+  <button type="submit">Save labels</button>
+</form>
+</div>
+{% endblock %}

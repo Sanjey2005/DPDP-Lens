@@ -1,0 +1,10 @@
+{#- The navigation of the blind pages: no link to a page that shows a result (my scans, a scan,
+    a report), because a blind labeller must never be one click from a tool result. -#}
+<nav class="site">
+  <a class="brand" href="/label">DPDP-Lens labelling</a>
+  <span class="who">{{ me.email }}</span>
+  <form method="post" action="/sign-out">
+    <input type="hidden" name="csrf_token" value="{{ me.csrf_token }}">
+    <button type="submit">Sign out</button>
+  </form>
+</nav>

@@ -1,23 +1,27 @@
 <!doctype html>
 {#- The layout of every page. Autoescape is on: never |safe on anything from a scanned site.
     No script, no inline style: the Content-Security-Policy header allows only our own CSS.
-    Blocks: title, head (extra meta tags), content. `me` (from auth.session) is optional. -#}
+    Blocks: title, styles, head (extra meta tags), nav, content, disclaimer. `me` (from auth.session) is optional. -#}
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>{% block title %}DPDP-Lens{% endblock %}</title>
+{%- block styles %}
 <link rel="stylesheet" href="/static/report.css">
 <link rel="stylesheet" href="/static/app.css">
+{%- endblock %}
 {%- block head %}{% endblock %}
 </head>
 <body>
+{%- block nav %}
 <nav class="site">
   <a class="brand" href="/">DPDP-Lens</a>
   {%- if me is defined and me.signed_in %}
   <a href="/scans">My scans</a>
   <a href="/scans/new">New scan</a>
+  <a href="/label">Label</a>
   <span class="who">{{ me.email }}</span>
   <form method="post" action="/sign-out">
     <input type="hidden" name="csrf_token" value="{{ me.csrf_token }}">
@@ -28,7 +32,10 @@
   <a href="/sign-up">Sign up</a>
   {%- endif %}
 </nav>
+{%- endblock %}
 {% block content %}{% endblock %}
+{%- block disclaimer %}
 <p class="disclaimer">DPDP-Lens measures readiness, not violations. It flags gaps for a person to review; it is not legal advice and does not certify compliance.</p>
+{%- endblock %}
 </body>
 </html>
