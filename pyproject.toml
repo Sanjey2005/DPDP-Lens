@@ -6,11 +6,14 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.20.1",
     "jinja2>=3.1.6",
     "playwright>=1.65.2",
+    "psycopg[binary]>=3.3.9",
     "publicsuffixlist==1.1.2.20261128",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
+    "sqlalchemy>=2.1.9",
 ]
 
 [project.scripts]
@@ -25,3 +28,8 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-root = ""
+
+# `uv run alembic upgrade head` from the repository root; the URL comes from
+# DPDP_DATABASE_URL (dpdp_lens/db/migrations/env.py).
+[tool.alembic]
+script_location = "%(here)s/dpdp_lens/db/migrations"
