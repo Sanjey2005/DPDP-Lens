@@ -1,0 +1,25 @@
+# Never in the image: private data, evidence, raw results, secrets (CLAUDE.md rule 6).
+.git
+.env
+.env.*
+evidence/
+results/
+data/sites.csv
+data/deny-list.txt
+data/sampling/
+data/policies/
+data/apks/
+*.apk
+*.pdf
+groq_keys.txt
+
+# Not needed to run.
+.venv/
+.claude/
+tests/
+docs/
+examples/
+scripts/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/

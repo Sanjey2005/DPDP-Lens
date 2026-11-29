@@ -89,6 +89,12 @@ CHALLENGE = re.compile(
 RENDERABLE = ("text/html", "application/xhtml+xml", "text/plain")
 
 
+def open_browser(playwright, proxy):
+    """The one place a browser is started. Task 2.5 turns this into a remote connection
+    to the sandboxed browser container; nothing else in the code starts a browser."""
+    return playwright.chromium.launch(proxy=proxy, args=BROWSER_ARGS)
+
+
 @dataclass(frozen=True)
 class Limits:
     max_pages: int = 8  # page loads per site, every redirect hop included
@@ -265,7 +271,7 @@ class Collector:
         self.watchdog = threading.Timer(self.limits.site_s, self._kill)
         self.watchdog.daemon = True
         self.watchdog.start()
-        self.browser = self._pw.chromium.launch(proxy=self.proxy, args=BROWSER_ARGS)
+        self.browser = open_browser(self._pw, self.proxy)
         probe = self.browser.new_page()  # about:blank, makes no request
         self.user_agent = f"{probe.evaluate('navigator.userAgent')} {UA_SUFFIX}"
         probe.close()

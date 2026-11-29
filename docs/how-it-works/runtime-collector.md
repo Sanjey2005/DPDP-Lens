@@ -41,7 +41,7 @@ Every page load, in every visit, passes one function (`Visit._gate`) **before** 
 
 ## Other protections
 
-- **Fresh browser context per visit**, fresh browser process per scan. Downloads off; service workers blocked; no permissions granted; dialogs dismissed; popups refused and closed; WebRTC may use no UDP outside the proxy (`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`), so a page finds no candidate address.
+- **Fresh browser context per visit**, fresh browser process per scan, started only by `open_browser` (task 2.5 makes it a remote connection to the sandboxed browser). Downloads off; service workers blocked; no permissions granted; dialogs dismissed; popups refused and closed; WebRTC may use no UDP outside the proxy (`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`), so a page finds no candidate address.
 - **Honest user agent**: the browser's real string plus `DPDP-Lens/<version> (+https://github.com/Sanjey2005/DPDP-Lens; academic research)`. A 401/403/429 or a challenge page ends the scan as `blocked`; it is never retried or worked around.
 - **A memory-eating page** crashes its tab fast (the JS heap is capped at 512 MB) and the scan ends as `failed: resource`.
 - **Caps**: requests recorded per visit (1000), URL length, text size, 10 MB per file and per document, 50 MB per scan (`failed: evidence size`), 5000 entries in `actions.json` and in each visit's events. Each cap leaves a note.

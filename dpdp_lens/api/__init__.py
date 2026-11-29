@@ -134,10 +134,10 @@ def create_app(
                     ),
                     {"u": user["id"], "url": url},
                 ).scalar()
-                c.execute(
-                    text("INSERT INTO jobs (scan_id, site_host) VALUES (:s, :h)"),
-                    {"s": scan_id, "h": host},
-                )
+                # The worker's queue function: one site_host rule for API and workers.
+                from dpdp_lens.worker import enqueue
+
+                enqueue(c, scan_id, url)
                 log(c, request, "scan-submitted", actor=user["id"], target=str(scan_id))
             else:
                 log(c, request, "scan-refused", actor=user["id"], reason="daily-limit")

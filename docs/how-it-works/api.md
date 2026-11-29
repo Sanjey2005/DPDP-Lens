@@ -18,7 +18,7 @@ Files: `dpdp_lens/api/__init__.py` (app and scan routes), `dpdp_lens/api/auth.py
 | `DELETE /api/scans/{id}` | purge my scan; 409 while it is running (task 2.4; evidence files go with `dpdp purge`) | signed in, owner, token |
 | `GET /api/aggregates` | verdict counts per check over finished study scans | signed in |
 
-Run it: `uv run alembic upgrade head`, then `uv run dpdp serve` (127.0.0.1:8000; database from `DPDP_DATABASE_URL`, evidence from `DPDP_EVIDENCE_ROOT`, default `evidence`), or `docker compose up -d db api` (run `touch data/deny-list.txt` first: compose mounts only that file and will not create it). The owner makes an invite with `uv run dpdp invite create`; it prints the code once.
+Run it: `uv run alembic upgrade head`, then `uv run dpdp serve` (127.0.0.1:8000; database from `DPDP_DATABASE_URL`, evidence from `DPDP_EVIDENCE_ROOT`, default `evidence`), or `docker compose up -d db api` (run `touch data/deny-list.txt data/sites.csv` first: compose mounts only those files and will not create them; the `migrate` service applies the migrations first). The owner makes an invite with `uv run dpdp invite create`; it prints the code once.
 
 ## Why it is built this way
 
@@ -43,7 +43,7 @@ Run it: `uv run alembic upgrade head`, then `uv run dpdp serve` (127.0.0.1:8000;
 
 - The address is the connecting address. Behind a tunnel or Docker's port forwarding, many users can appear as one address. They would then share the address lock. `dpdp serve` ignores `X-Forwarded-For` (`proxy_headers=False`), so a client cannot fake its address. Trusted proxy headers can be turned on when a tunnel is added.
 - A sign-up with a valid invite and a taken e-mail gets the same message as a bad code, and the invite is spent anyway. So one code can test at most one e-mail.
-- The compose `api` service builds from the `ghcr.io/astral-sh/uv` image. Only `docker compose config` was checked here, not a build.
+- The compose `api` service uses the app image from the repository `Dockerfile` (Microsoft's Playwright image, shared with the workers), runs as the unprivileged `pwuser` with a read-only file system, and reads evidence from the workers' `evidence` volume, mounted read-only.
 
 ## New dependencies and their licences
 

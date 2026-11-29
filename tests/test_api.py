@@ -166,9 +166,9 @@ def test_a_user_over_the_daily_limit_is_refused(app):
     r = submit(a)
     assert r.status_code == 429 and "limit" in r.json()["detail"]
     assert sql(app, "SELECT count(*) FROM scans")[0][0] == 10
-    assert {h for (h,) in sql(app, "SELECT site_host FROM jobs")} == {
-        "shop.example.test"
-    }
+    # site_host is the registrable domain (the worker's rule): shop.example.test and
+    # example.test are one site for the one-scan-per-site limit.
+    assert {h for (h,) in sql(app, "SELECT site_host FROM jobs")} == {"example.test"}
     assert {k for (k,) in sql(app, "SELECT kind FROM scans")} == {"private"}
 
     # The day is the calendar day in India: yesterday's scans there do not count.
@@ -206,7 +206,7 @@ def test_the_canonical_url_and_host_are_stored_and_checked(app, tmp_path):
     assert submit(a, url).status_code == 201
     assert sql(app, "SELECT s.target_url, j.site_host FROM scans s JOIN jobs j"
                " ON j.scan_id = s.id") == [("https://shop.example.test:8443/x?q=1",
-                                            "shop.example.test")]  # fmt: skip
+                                            "example.test")]  # fmt: skip
     assert submit(a, "http://bücher.test").status_code == 201
     assert ("http://xn--bcher-kva.test/",) in sql(app, "SELECT target_url FROM scans")
     (tmp_path / "deny-list.txt").write_text("xn--bcher-kva.test\n")

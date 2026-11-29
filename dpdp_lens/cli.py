@@ -63,6 +63,19 @@ def audit_command(args) -> int:
     return 0
 
 
+def worker_command(args):
+    import logging
+    import os
+
+    from dpdp_lens.db import database_url
+    from dpdp_lens.worker import Worker
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    root = args.evidence_root or os.environ.get("DPDP_EVIDENCE_ROOT", "evidence")
+    options = {"proxy": args.proxy} if args.proxy else {}
+    Worker(database_url(), root, scan_options=options).serve()
+
+
 def invite_command(args):
     from sqlalchemy import create_engine
 
@@ -86,27 +99,39 @@ def purge_command(args):
     root = Path(
         args.evidence_root or os.environ.get("DPDP_EVIDENCE_ROOT") or "evidence"
     ).resolve()
-    with create_engine(db.database_url()).begin() as c:
-        # A link added meanwhile makes this DELETE fail on the foreign key: nothing lost.
-        paths = c.execute(
-            text(
-                "DELETE FROM evidence e WHERE NOT EXISTS"
-                " (SELECT 1 FROM scan_evidence se WHERE se.sha256 = e.sha256)"
-                " RETURNING path"
-            )
-        ).all()
-        files = []
-        for (path,) in paths:
-            # The file itself (a symlink is removed, never followed), only inside the root.
-            f = (root / path).parent.resolve() / Path(path).name
-            if f.is_relative_to(root) and (f.is_symlink() or f.is_file()):
-                files.append(f)
-        audit_log.record(
-            c, "purge", scope="evidence", rows=len(paths), files=len(files)
-        )
-    # Files go only after the commit, so a failed purge never loses a file it still needs.
-    for f in files:
-        f.unlink(missing_ok=True)
+    lock = {"k": db.EVIDENCE_LOCK}
+    with create_engine(db.database_url()).connect() as c:
+        # Exclusive for the whole purge: delete, commit and file removal. A worker storing
+        # evidence holds the shared lock, so the two never interleave (queue.md).
+        c.execute(text("SELECT pg_advisory_lock(:k)"), lock)
+        c.commit()
+        try:
+            with c.begin():
+                # A link added meanwhile makes this DELETE fail on the foreign key.
+                paths = c.execute(
+                    text(
+                        "DELETE FROM evidence e WHERE NOT EXISTS"
+                        " (SELECT 1 FROM scan_evidence se WHERE se.sha256 = e.sha256)"
+                        " RETURNING path"
+                    )
+                ).all()
+                files = []
+                for (path,) in paths:
+                    # The file itself (a symlink is removed, never followed), only
+                    # inside the root.
+                    f = (root / path).parent.resolve() / Path(path).name
+                    if f.is_relative_to(root) and (f.is_symlink() or f.is_file()):
+                        files.append(f)
+                audit_log.record(
+                    c, "purge", scope="evidence", rows=len(paths), files=len(files)
+                )
+            # Files go only after the commit, so a failed purge never loses a file it
+            # still needs.
+            for f in files:
+                f.unlink(missing_ok=True)
+        finally:
+            c.execute(text("SELECT pg_advisory_unlock(:k)"), lock)
+            c.commit()
     print(f"purged {len(paths)} unlinked evidence rows and {len(files)} files")
 
 
@@ -150,6 +175,15 @@ def main(argv=None):
         help="exit 1 when a serious gap (rules marked serious), any scored gap, or "
         "nothing (default) is found; serious and any also fail a scan with no score",
     )
+    work = commands.add_parser(
+        "worker",
+        help="take scan jobs from the database queue and run them, one at a time",
+    )
+    work.add_argument(
+        "--evidence-root",
+        help="where evidence files are kept (default: $DPDP_EVIDENCE_ROOT or evidence)",
+    )
+    work.add_argument("--proxy", help="send every browser request through this proxy")
     invite = commands.add_parser("invite", help="manage sign-up invite codes")
     invite_commands = invite.add_subparsers(dest="invite_command", required=True)
     invite_commands.add_parser(
@@ -171,6 +205,8 @@ def main(argv=None):
         collect_command(args)
     elif args.command == "audit":
         return audit_command(args)
+    elif args.command == "worker":
+        worker_command(args)
     elif args.command == "invite":
         invite_command(args)
     elif args.command == "purge":
