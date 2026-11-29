@@ -61,7 +61,7 @@ DANGER_WORDS = re.compile(
 # rules are neutralised: stripped from documents the gate serves, refused by an init
 # script when a page script sets them. ponytail: a script that builds one through
 # document.write or createContextualFragment gets past the init script; the egress
-# proxy (2.6) is the backstop.
+# proxy is the backstop.
 SPECULATION_TAG = re.compile(
     rb"(<script\b[^>]*?\btype\s*=\s*[\"']?)\s*speculationrules", re.IGNORECASE
 )
@@ -80,6 +80,7 @@ NO_SPECULATION = """(() => {
 BROWSER_ARGS = [
     "--js-flags=--max-old-space-size=512",  # a memory-eating page crashes fast (SEC-BRW-04)
     "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",  # SEC-BRW-09
+    "--disable-quic",  # no HTTP/3 over UDP: every byte goes to the proxy over TCP
 ]
 REDACTED = "[cookie value]"
 BLOCKED_STATUS = {401, 403, 429}
@@ -90,9 +91,27 @@ RENDERABLE = ("text/html", "application/xhtml+xml", "text/plain")
 
 
 def open_browser(playwright, proxy):
-    """The one place a browser is started. Task 2.5 turns this into a remote connection
-    to the sandboxed browser container; nothing else in the code starts a browser."""
-    return playwright.chromium.launch(proxy=proxy, args=BROWSER_ARGS)
+    """The one place a browser is started; nothing else in the code starts one.
+
+    With ``DPDP_BROWSER_WS`` set (compose sets it for the workers) the browser is a fresh
+    Chromium in the sandboxed browser container, started for this connection and driven
+    over it; its only way out is the egress proxy (docs/how-it-works/sandbox.md).
+    Otherwise it starts here, as for ``dpdp audit`` on this machine.
+    """
+    endpoint = os.environ.get("DPDP_BROWSER_WS")
+    if not endpoint:
+        return playwright.chromium.launch(proxy=proxy, args=BROWSER_ARGS)
+    if not proxy:
+        # The sandboxed browser can reach nothing but the proxy, so every scan would end
+        # as "robots" (cannot determine). Fail loudly instead.
+        raise RuntimeError("DPDP_BROWSER_WS is set, so a proxy is required (--proxy)")
+    # The browser server (playwright run-server --unsafe) takes its launch options from
+    # us. Never pass expose_network: it would tunnel the browser's traffic out through
+    # this process, around the proxy.
+    options = {"args": BROWSER_ARGS, "chromiumSandbox": True, "proxy": proxy}
+    return playwright.chromium.connect(
+        endpoint, headers={"x-playwright-launch-options": json.dumps(options)}
+    )
 
 
 @dataclass(frozen=True)
@@ -352,7 +371,7 @@ class Collector:
             if status < 300:
                 size = int(reply.headers.get("content-length") or 0)
                 # ponytail: Playwright buffers the whole reply before we see it; the
-                # content-length check spares our memory, the egress proxy (2.6) caps the rest.
+                # content-length check spares our memory; the proxy caps plain-HTTP replies.
                 data = b"" if size > self.limits.max_file_bytes else reply.body()
                 body = data[:cap].decode("utf-8", "replace")
             reply.dispose()
@@ -537,7 +556,7 @@ class Visit:
         cap = self.c.limits.max_file_bytes
         size = int(reply.headers.get("content-length") or 0)
         # ponytail: a chunked reply is already buffered by Playwright when we measure it;
-        # the egress proxy (2.6) caps those. A declared size is refused without reading.
+        # the egress proxy caps plain-HTTP ones. A declared size is refused without reading.
         if size > cap or (not size and len(reply.body()) > cap):
             self.event("document refused", request.url, f"over {cap} bytes")
             route.fulfill(status=204, body=b"")

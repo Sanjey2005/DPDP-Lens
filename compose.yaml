@@ -1,10 +1,22 @@
-# The database (2.1), the API (2.3) and the scan workers (2.2). Values come from .env.
+# The database (2.1), the API (2.3), the scan workers (2.2), and the browser sandbox and
+# egress proxy (2.5). Values come from .env.
 # First: touch data/deny-list.txt data/sites.csv  (both are mounted as files and must exist)
 # Start: docker compose up -d --scale worker=4
 # Database only: docker compose up -d db
-x-app: &app
+#
+# Networks (docs/how-it-works/sandbox.md):
+#   default   db, api                  normal bridge: the published localhost ports
+#   backend   db, migrate, worker      internal and isolated: no route out, not even
+#   sandbox   worker, browser, proxy   to the host itself
+#   egress    proxy                    normal bridge: the only way to the internet
+# The browser shares no network with db or api. The worker has no route out of its own:
+# what it fetches itself (robots.txt) goes through the proxy too.
+x-image: &image
   build: .
   image: dpdp-lens:local
+
+x-app: &app
+  <<: *image
   environment: &app-env
     # Inside the network the database is db:5432. Keep the password to letters and digits.
     DPDP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-dpdp}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-dpdp}
@@ -32,6 +44,7 @@ services:
       - "127.0.0.1:${DPDP_DB_PORT:-5433}:5432"  # localhost only; 5432 is the system Postgres
     volumes:
       - db-data:/var/lib/postgresql/data
+    networks: [default, backend]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
@@ -44,6 +57,7 @@ services:
     command: ["alembic", "upgrade", "head"]
     restart: "no"
     read_only: true
+    networks: [backend]
     depends_on:
       db:
         condition: service_healthy
@@ -57,16 +71,20 @@ services:
       - *deny-list
     ports:
       - "127.0.0.1:${DPDP_API_PORT:-8000}:8000"  # localhost only
+    networks: [default]
     depends_on:
       migrate:
         condition: service_completed_successfully
 
-  # One scan at a time per container; scale with --scale worker=N.
+  # One scan at a time per container; scale with --scale worker=N. The worker holds the
+  # database connection and drives the browser in the browser container remotely.
   worker:
     <<: *app
-    command: ["dpdp", "worker"]
-    init: true  # reaps the browser's child processes
-    shm_size: "1gb"  # Chromium needs more shared memory than Docker's 64 MB default
+    command: ["dpdp", "worker", "--proxy", "http://proxy:3128"]
+    environment:
+      <<: *app-env
+      DPDP_BROWSER_WS: ws://browser:3000/
+    init: true  # reaps the Playwright driver's child processes
     # SIGTERM: the worker gives its job back and exits; the grace covers that.
     stop_grace_period: 30s
     restart: unless-stopped
@@ -79,9 +97,75 @@ services:
         read_only: true
         bind:
           create_host_path: false
+    networks: [backend, sandbox]
     depends_on:
       migrate:
         condition: service_completed_successfully
+      browser:
+        condition: service_healthy
+      proxy:
+        condition: service_started
+
+  # The browser sandbox (2.5). Every scan's Chromium is started here, one per worker
+  # connection, and closed when the connection ends. No secrets: no environment from
+  # .env, no mounts. Up to 4 scans at once; for more workers, --scale browser=N (the
+  # workers' connections spread over the replicas).
+  browser:
+    <<: *image
+    command: ["playwright", "run-server", "--host", "0.0.0.0", "--port", "3000",
+              "--max-clients", "4", "--unsafe"]
+    user: pwuser
+    init: true  # reaps Chromium's processes
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g  # Chromium's profiles and shared memory; counts toward mem_limit
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      # Docker's default profile plus what Chromium's own sandbox needs.
+      - seccomp=./deploy/browser/seccomp.json
+    mem_limit: 4g
+    cpus: 4
+    pids_limit: 2048
+    networks: [sandbox]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 3000), 2)"]
+      interval: 5s
+      retries: 10
+
+  # The egress proxy (2.5): refuses private, loopback, link-local and metadata
+  # addresses, and every port but 80 and 443. Its port is published nowhere.
+  proxy:
+    image: ubuntu/squid:7.2-26.04_stable
+    entrypoint: ["/usr/sbin/squid-gnutls", "-N", "-f", "/etc/squid/squid.conf"]
+    read_only: true
+    tmpfs:
+      - /var/spool/squid
+      - /var/log/squid
+      - /run
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    volumes:
+      - ./deploy/squid/squid.conf:/etc/squid/squid.conf:ro
+      - ./deploy/squid/local.conf:/etc/squid/local.conf:ro
+    networks: [sandbox, egress]
+    restart: unless-stopped
+
+# internal: no route out. gateway_mode_ipv4 isolated (Docker 28+): the bridge gets no
+# host address either, so a container cannot reach services on the host (anything
+# listening on 0.0.0.0) through the network's gateway. Plain internal networks allow that.
+x-isolated: &isolated
+  internal: true
+  driver_opts:
+    com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+networks:
+  default:
+  backend: *isolated
+  sandbox: *isolated
+  egress:
 
 volumes:
   db-data:

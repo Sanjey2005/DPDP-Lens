@@ -41,7 +41,7 @@ Every page load, in every visit, passes one function (`Visit._gate`) **before** 
 
 ## Other protections
 
-- **Fresh browser context per visit**, fresh browser process per scan, started only by `open_browser` (task 2.5 makes it a remote connection to the sandboxed browser). Downloads off; service workers blocked; no permissions granted; dialogs dismissed; popups refused and closed; WebRTC may use no UDP outside the proxy (`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`), so a page finds no candidate address.
+- **Fresh browser context per visit**, fresh browser process per scan, started only by `open_browser`; with `DPDP_BROWSER_WS` set (the compose workers) that is a fresh Chromium in the sandboxed browser container, driven remotely ([sandbox.md](sandbox.md)). Downloads off; service workers blocked; no permissions granted; dialogs dismissed; popups refused and closed; WebRTC may use no UDP outside the proxy (`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`), so a page finds no candidate address; QUIC is off (`--disable-quic`), so all traffic is TCP to the proxy.
 - **Honest user agent**: the browser's real string plus `DPDP-Lens/<version> (+https://github.com/Sanjey2005/DPDP-Lens; academic research)`. A 401/403/429 or a challenge page ends the scan as `blocked`; it is never retried or worked around.
 - **A memory-eating page** crashes its tab fast (the JS heap is capped at 512 MB) and the scan ends as `failed: resource`.
 - **Caps**: requests recorded per visit (1000), URL length, text size, 10 MB per file and per document, 50 MB per scan (`failed: evidence size`), 5000 entries in `actions.json` and in each visit's events. Each cap leaves a note.
@@ -60,10 +60,10 @@ All tests use the fake sites through the local proxy (`tests/fakesites/`). Time 
 ## Limits and open points
 
 - First-party vs third-party compares registrable domains by the Public Suffix List ([trackers.md](trackers.md)).
-- A document fetched by the gate is fetched by Playwright's own HTTP client, then shown in the browser. It goes through the same proxy and user agent. That client sends plain `http://` through the proxy as a `CONNECT` tunnel to port 80, so the egress proxy (task 2.6) must allow `CONNECT` to port 80 (Squid's default allows only 443).
+- A document fetched by the gate is fetched by Playwright's own HTTP client, then shown in the browser. It goes through the same proxy and user agent. That client sends plain `http://` through the proxy as a `CONNECT` tunnel to port 80, so the egress proxy allows `CONNECT` to port 80 as well as 443 ([sandbox.md](sandbox.md)). In the sandbox this fetch runs in the browser container's Playwright server, robots.txt in the worker; both go through the proxy.
 - A PDF or other non-HTML document is treated as a download and refused. A privacy policy published only as a PDF needs handling in 1.6.
 - Which third parties are trackers, and which cookies track, is decided by [trackers.md](trackers.md).
-- Playwright reads a whole reply into memory before we can measure it. A declared size over the cap is refused unread; a chunked reply is measured after the fact. The egress proxy (2.6) must cap response size.
+- Playwright reads a whole reply into memory before we can measure it. A declared size over the cap is refused unread; a chunked reply is measured after the fact. The egress proxy caps plain-HTTP replies at 50 MB; inside an HTTPS tunnel it cannot see the reply, so there only these caps hold.
 - The watchdog finds the driver through `/proc` (Linux) and assumes one scan per process. Elsewhere only the soft deadline holds.
 - The speculation-rules init script can be got around by a script that builds the element through `document.write` or `createContextualFragment`; the egress proxy is the backstop.
 - Short cookie values (under 8 characters) are not redacted from saved HTML: they identify nobody, and replacing them would garble the page.

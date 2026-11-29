@@ -1,0 +1,54 @@
+# Sandbox tests only (tests/test_sandbox.py), on top of compose.yaml. Changes:
+# - the "internet" is one fake site on a documentation range (198.51.100.0/24, never
+#   routed on the internet); the proxy loses its real outside route, so no test can
+#   reach a real website;
+# - the proxy allows that range (deploy/squid/test-fake-web.conf);
+# - no host ports, no private data mounts, a throwaway image tag.
+x-test-image: &test-image
+  build: .
+  image: ${DPDP_SANDBOX_IMAGE:?}
+
+services:
+  db:
+    ports: !reset []
+  migrate:
+    <<: *test-image
+  api:
+    <<: *test-image
+    ports: !reset []
+    volumes: !override
+      - evidence:/app/evidence:ro
+  worker:
+    <<: *test-image
+    volumes: !override
+      - evidence:/app/evidence
+  browser:
+    <<: *test-image
+    networks:
+      sandbox:
+        aliases: [private.example.test]  # a public-looking name for a private address
+  proxy:
+    volumes: !override
+      - ./deploy/squid/squid.conf:/etc/squid/squid.conf:ro
+      - ./deploy/squid/test-fake-web.conf:/etc/squid/local.conf:ro
+    networks: !override [sandbox, fakeweb]
+  fakesite:
+    <<: *test-image
+    command: ["python", "-m", "http.server", "80", "--directory", "/site"]
+    read_only: true
+    cap_drop: [ALL]
+    volumes:
+      - ./tests/sandbox/site:/site:ro
+    networks:
+      fakeweb:
+        ipv4_address: ${DPDP_SANDBOX_SITE_IP:?}
+        aliases: [shop.example.test]
+
+networks:
+  fakeweb:
+    internal: true
+    driver_opts:  # as compose.yaml's internal networks: no address on the host
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: ${DPDP_SANDBOX_SUBNET:?}

@@ -1,6 +1,7 @@
-# The app image: the scan worker (task 2.2) and the API (task 2.3). Microsoft's official
-# Playwright image gives Python 3.12 and the browsers built for the pinned playwright
-# package (uv.lock: 1.65.2); the two versions must match. Task 2.5 moves the browser into its own container.
+# The app image: the scan worker (task 2.2), the API (task 2.3) and the browser sandbox's
+# browser server (task 2.5). Microsoft's official Playwright image gives Python 3.12 and
+# the browsers built for the pinned playwright package (uv.lock: 1.65.2); the two
+# versions must match, and the worker's client must match the browser server's exactly.
 FROM mcr.microsoft.com/playwright/python:v1.65.2-noble
 
 ENV UV_PYTHON=/usr/bin/python3 \
