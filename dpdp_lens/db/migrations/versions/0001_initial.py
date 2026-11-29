@@ -70,11 +70,13 @@ CREATE INDEX scans_study_done ON scans (finished_at) WHERE kind = 'study' AND st
 CREATE TABLE pages (
     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     scan_id     uuid NOT NULL REFERENCES scans (id) ON DELETE CASCADE,
-    position    integer NOT NULL CHECK (position >= 1),
+    -- At most 8 page loads per site (CLAUDE.md rule 2, collector Limits.max_pages).
+    position    integer NOT NULL CHECK (position BETWEEN 1 AND 8),
     url         text NOT NULL,
     kind        text NOT NULL,
     http_status integer CHECK (http_status BETWEEN 100 AND 599),
-    UNIQUE (scan_id, position)
+    UNIQUE (scan_id, position),
+    UNIQUE (id, scan_id)  -- target of scan_evidence's same-scan foreign key
 );
 
 -- One row per stored file, keyed by the sha256 of its bytes. Never cookie values.
@@ -93,8 +95,10 @@ CREATE TABLE scan_evidence (
     scan_id uuid NOT NULL REFERENCES scans (id) ON DELETE CASCADE,
     name    text NOT NULL,
     sha256  text NOT NULL REFERENCES evidence (sha256) ON DELETE RESTRICT,
-    page_id bigint REFERENCES pages (id) ON DELETE SET NULL,
-    PRIMARY KEY (scan_id, name)
+    page_id bigint,
+    PRIMARY KEY (scan_id, name),
+    -- The page must be this scan's own; losing the page clears only page_id.
+    FOREIGN KEY (page_id, scan_id) REFERENCES pages (id, scan_id) ON DELETE SET NULL (page_id)
 );
 CREATE INDEX scan_evidence_sha256 ON scan_evidence (sha256);
 
@@ -129,7 +133,11 @@ CREATE TABLE verdict_evidence (
     span_end   integer,
     PRIMARY KEY (verdict_id, position),
     FOREIGN KEY (verdict_id, scan_id) REFERENCES verdicts (id, scan_id) ON DELETE CASCADE,
-    FOREIGN KEY (scan_id, name) REFERENCES scan_evidence (scan_id, name) ON DELETE CASCADE,
+    -- NO ACTION, checked at commit: a file still cited as proof cannot be unlinked on its
+    -- own. Deleting the whole scan works: by commit its cascades have removed both rows.
+    -- (Checked at once, the cascade from scans to scan_evidence could run first and fail.)
+    CONSTRAINT verdict_evidence_proof_fkey FOREIGN KEY (scan_id, name)
+        REFERENCES scan_evidence (scan_id, name) DEFERRABLE INITIALLY DEFERRED,
     CHECK ((span_start IS NULL) = (span_end IS NULL)),
     CHECK (span_start <= span_end)
 );
@@ -139,14 +147,14 @@ CREATE TABLE jobs (
     id                 bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     scan_id            uuid NOT NULL UNIQUE REFERENCES scans (id) ON DELETE CASCADE,
     status             text NOT NULL DEFAULT 'queued'
-                       CHECK (status IN ('queued', 'running', 'done', 'failed')),
+                       CHECK (status IN ('queued', 'running', 'done', 'failed', 'cancelled')),
     attempts           integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     max_attempts       integer NOT NULL DEFAULT 3 CHECK (max_attempts >= 1),
     run_after          timestamptz NOT NULL DEFAULT now(),
     locked_by          text,
     locked_at          timestamptz,
     heartbeat_at       timestamptz,
-    time_limit_seconds integer NOT NULL DEFAULT 300 CHECK (time_limit_seconds > 0),
+    time_limit_seconds integer NOT NULL DEFAULT 300 CHECK (time_limit_seconds BETWEEN 1 AND 300),
     last_error         text,
     site_host          text NOT NULL CHECK (site_host <> '' AND site_host = lower(site_host)),
     evidence_bytes     bigint NOT NULL DEFAULT 0 CHECK (evidence_bytes >= 0),
@@ -158,8 +166,15 @@ CREATE TABLE jobs (
     CHECK (status <> 'failed' OR last_error IS NOT NULL)
 );
 CREATE INDEX jobs_ready ON jobs (run_after, id) WHERE status = 'queued';
-CREATE INDEX jobs_running_host ON jobs (site_host) WHERE status = 'running';
+-- Unique: two workers can never scan the same site at the same time.
+CREATE UNIQUE INDEX jobs_running_host ON jobs (site_host) WHERE status = 'running';
 CREATE INDEX jobs_running_heartbeat ON jobs (heartbeat_at) WHERE status = 'running';
+
+-- Aggregates (task 3.4) read only this view: finished study scans, never private ones.
+CREATE VIEW study_verdicts AS
+    SELECT v.*
+    FROM verdicts v JOIN scans s ON s.id = v.scan_id
+    WHERE s.kind = 'study' AND s.status = 'done';
 
 -- actor_user_id has no foreign key on purpose: the log outlives the accounts it names,
 -- and ON DELETE SET NULL would be an UPDATE, which the log refuses.
@@ -191,6 +206,7 @@ DROP = [
     "DROP TABLE audit_log",
     "DROP FUNCTION audit_log_refuse_change()",
     "DROP TABLE jobs",
+    "DROP VIEW study_verdicts",
     "DROP TABLE verdict_evidence",
     "DROP TABLE verdicts",
     "DROP TABLE scan_evidence",

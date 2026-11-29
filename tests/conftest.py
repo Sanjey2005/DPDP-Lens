@@ -25,10 +25,19 @@ def postgres_url():
 
     url = os.environ.get("DPDP_TEST_DATABASE_URL")
     if url:
+        if url == os.environ.get("DPDP_DATABASE_URL"):
+            pytest.fail(
+                "DPDP_TEST_DATABASE_URL is the app database; the tests would wipe it"
+            )
         yield url
         return
     if not shutil.which("docker"):
-        pytest.skip("no DPDP_TEST_DATABASE_URL and no docker")
+        if os.environ.get("DPDP_SKIP_DB_TESTS") == "1":
+            pytest.skip("DPDP_SKIP_DB_TESTS=1")
+        pytest.fail(
+            "database tests need DPDP_TEST_DATABASE_URL or docker "
+            "(set DPDP_SKIP_DB_TESTS=1 to skip them on purpose)"
+        )
     name = f"dpdp-test-pg-{os.getpid()}"
     subprocess.run(
         ["docker", "run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=test",
