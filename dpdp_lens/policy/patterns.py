@@ -22,6 +22,34 @@ PATTERNS_FILE = Path(__file__).with_name("patterns.yaml")
 MAX_QUOTES_PER_PART = 3
 
 
+WORD_NUMBERS = {
+    "a": 1, "one": 1, "two": 2, "three": 3, "five": 5, "seven": 7, "ten": 10,
+    "fifteen": 15, "twenty": 20, "twenty-four": 24, "thirty": 30, "forty": 40,
+    "forty-eight": 48, "sixty": 60, "seventy-two": 72, "ninety": 90,
+}  # fmt: skip
+UNIT_DAYS = {"hour": 1 / 24, "day": 1, "week": 7, "month": 30}
+PERIOD = re.compile(
+    r"\bwithin\s+(?:a\s+(?:period|maximum)\s+of\s+)?(\d+|[a-z]+(?:[- ][a-z]+)?)\b"
+    r"(?:\s*\([\w\s-]+\))?\s*(?:business\s+|working\s+|calendar\s+)?(hour|day|week|month)s?\b",
+    re.IGNORECASE,
+)
+
+
+def period_days(quotes: list[str]) -> int | None:
+    """The longest "within N days/weeks/months/hours" in ``quotes``, in whole days.
+
+    ponytail: business and working days count as calendar days, a month as 30 days.
+    """
+    found = []
+    for q in quotes:
+        for number, unit in PERIOD.findall(q):
+            n = number.lower().replace(" ", "-")
+            n = int(n) if n.isdigit() else WORD_NUMBERS.get(n)
+            if n is not None:
+                found.append(n * UNIT_DAYS[unit.lower()])
+    return max(1, round(max(found))) if found else None
+
+
 @dataclass(frozen=True)
 class Check:
     id: str
@@ -88,4 +116,6 @@ def analyse(text: str, evidence_file: str) -> PolicyFacts:
                     ],
                 )
             )
-    return PolicyFacts(evidence=whole, language=lang, **findings)
+    grievance = findings.get("grievance")
+    days = period_days(grievance.quotes) if grievance and grievance.present else None
+    return PolicyFacts(evidence=whole, language=lang, grievance_days=days, **findings)

@@ -1,9 +1,15 @@
 # DPDP-Lens rule set. Schema: dpdp_lens/rules.py; explained in docs/how-it-works/rule-engine.md.
-# Quotes are verbatim from docs/obligations-part1.md (official Gazette text); a test checks this.
+# Quotes are verbatim from docs/obligations.md (official Gazette text); a test checks this.
+# Basis, class and wording follow catalogue v0.1 (docs/obligations.md section 2) and the
+# decisions in docs/checkpoints.md. Weights are placeholders: task 1.10 sets them.
 # Bump `version` on any change; bump a rule's own `version` when that rule changes.
-version: "0.1.0"
+#
+# 0.2.0 (task 1.9): the single-source checks N1-N9, C1-C6, C3b, K1, K2, R1, B1, S1.
+version: "0.2.0"
 
 rules:
+  # --- notice (N) ---
+
   - id: N1
     version: 1
     title: A privacy notice is published and reachable from the home page
@@ -17,12 +23,186 @@ rules:
     basis: our reading
     class: A
     scored: true
-    weight: 2
+    weight: 1
     sources: [page]
     pass_if: {path: page.privacy_links, op: not_empty}
     fix: >-
-      Publish a privacy notice and link to it from the home page. The notice should be
-      understandable on its own, not mixed into terms and conditions (Rules r.3(a)).
+      No link to a privacy notice was found on the home page. Publish a notice and link to
+      it from the home page; it should be understandable on its own, not mixed into terms
+      and conditions (Rules r.3(a)).
+
+  - id: N2
+    version: 1
+    title: The notice gives an itemised description of the personal data
+    legal:
+      - ref: Act s.5(1)(i)
+        source: ACT p.4
+        quote: "(i) the personal data and the purpose for which the same is proposed to be processed;"
+      - ref: Rules r.3(b)(i)
+        source: RULES p.24
+        quote: "(b) give, in clear and plain language, a fair account of the details necessary to enable the Data Principal to give specific and informed consent for the processing of her personal data, which shall include, at the minimum, — (i) an itemised description of such personal data; and"
+    basis: stated in the law
+    class: B
+    scored: true
+    weight: 1
+    sources: [policy, page]
+    pass_if: {path: policy.personal_data.present, op: eq, value: true}
+    fix: >-
+      The notice at {page.privacy_links.url} does not list the personal data item by item.
+      Name each kind of data collected (for example name, email address, phone number,
+      device identifiers); "information you provide" is not itemised (Rules r.3(b)(i)).
+
+  - id: N3
+    version: 1
+    title: The notice states the purposes and the goods, services or uses they enable
+    legal:
+      - ref: Rules r.3(b)(ii)
+        source: RULES p.24
+        quote: "(ii) the specified purpose or purposes of, and specific description of the goods or services to be provided or uses to be enabled by, such processing; and"
+      - ref: Act s.2(za)
+        source: ACT p.3
+        quote: "(za) “specified purpose” means the purpose mentioned in the notice given by the Data Fiduciary to the Data Principal in accordance with the provisions of this Act and the rules made thereunder; and"
+    basis: stated in the law
+    class: B
+    scored: true
+    weight: 1
+    sources: [policy, page]
+    pass_if: {path: policy.purposes.present, op: eq, value: true}
+    fix: >-
+      The notice at {page.privacy_links.url} states no purpose for the processing. Say what
+      each kind of data is used for and which goods, services or uses it enables
+      (Rules r.3(b)(ii)).
+
+  - id: N4
+    version: 1
+    title: The notice gives the link or other means to withdraw consent
+    legal:
+      - ref: Act s.5(1)(ii)
+        source: ACT p.4
+        quote: "(ii) the manner in which she may exercise her rights under sub-section (4) of section 6 and section 13; and"
+      - ref: Rules r.3(c)(i)
+        source: RULES p.24–25
+        quote: "(c) give, the particular communication link for accessing the website or app, or both, of such Data Fiduciary, and a description of other means, if any, using which such Data Principal may— (i) withdraw her consent, with the ease of doing so being comparable to that with which such consent was given;"
+    basis: stated in the law
+    class: B
+    scored: true
+    weight: 1
+    sources: [policy, page]
+    pass_if: {path: policy.withdrawal.present, op: eq, value: true}
+    fix: >-
+      The notice at {page.privacy_links.url} does not say how to withdraw consent. Give the
+      link, button or address to use; saying that consent may be withdrawn is not enough
+      (Rules r.3(c)(i)).
+
+  - id: N5
+    version: 1
+    title: The notice gives a way to exercise the rights under the Act
+    legal:
+      - ref: Rules r.3(c)(ii)
+        source: RULES p.25
+        quote: "(ii) exercise her rights under the Act; and"
+      - ref: Rules r.14(1)
+        source: RULES p.29–30
+        quote: "14. Rights of Data Principals. — (1) For enabling Data Principals to exercise their rights under the Act, the Data Fiduciary and, where applicable, the Consent Manager, shall prominently publish on its website or app, or both, as the case may be, — (a) the details of the means using which a Data Principal may make a request for the exercise of such rights; and (b) the particulars, if any, such as the username or other identifier of such a Data Principal, which may be required to identify her under its terms of service."
+    basis: stated in the law
+    class: B
+    scored: true
+    weight: 1
+    sources: [policy, page]
+    pass_if: {path: policy.rights.present, op: eq, value: true}
+    fix: >-
+      The notice at {page.privacy_links.url} does not say how to use the rights (access,
+      correction, erasure, nomination). Publish how to make a request and which identifier
+      to quote (Rules r.3(c)(ii), r.14(1)).
+
+  - id: N6
+    version: 1
+    title: The notice explains how to complain to the Data Protection Board
+    legal:
+      - ref: Act s.5(1)(iii)
+        source: ACT p.4
+        quote: "(iii) the manner in which the Data Principal may make a complaint to the Board,"
+      - ref: Rules r.3(c)(iii)
+        source: RULES p.25
+        quote: "(iii) make a complaint to the Board."
+    basis: stated in the law
+    class: B
+    scored: true
+    weight: 1
+    sources: [policy, page]
+    pass_if: {path: policy.board_complaint.present, op: eq, value: true}
+    fix: >-
+      The notice at {page.privacy_links.url} does not explain how to complain to the Data
+      Protection Board of India. Say so; it may add that the grievance route comes first
+      (s.13(3)).
+
+  - id: N7
+    version: 1
+    title: "Indicator: the notice can be read in an Eighth Schedule language besides English"
+    legal:
+      - ref: Act s.5(3)
+        source: ACT p.5
+        quote: "(3) The Data Fiduciary shall give the Data Principal the option to access the contents of the notice referred to in sub-sections (1) and (2) in English or any language specified in the Eighth Schedule to the Constitution."
+    basis: our reading
+    class: B
+    scored: true
+    weight: 1
+    sources: [page]
+    pass_if: {path: page.indian_notice_languages, op: not_empty}
+    fix: >-
+      The notice is offered only in {page.notice_languages}. Offer it in at least one
+      language of the Eighth Schedule as well (s.5(3)); the Act does not settle whether
+      every listed language is needed.
+
+  - id: N8
+    version: 1
+    title: The site publishes a contact who answers questions about the processing
+    legal:
+      - ref: Act s.8(9)
+        source: ACT p.8
+        quote: "(9) A Data Fiduciary shall publish, in such manner as may be prescribed, the business contact information of a Data Protection Officer, if applicable, or a person who is able to answer on behalf of the Data Fiduciary, the questions, if any, raised by the Data Principal about the processing of her personal data."
+      - ref: Rules r.9
+        source: RULES p.27
+        quote: "9. Contact information of person to answer questions about processing.— Every Data Fiduciary shall prominently publish on its website or app, and mention in every response to a communication for the exercise of the rights of a Data Principal under the Act, the business contact information of the Data Protection Officer, if applicable, or a person who is able to answer on behalf of the Data Fiduciary the questions of the Data Principal about the processing of her personal data."
+    basis: stated in the law
+    class: B
+    scored: true
+    weight: 1
+    sources: [policy, page]
+    pass_if:
+      any:
+        - {path: policy.contact.present, op: eq, value: true}
+        - {path: page.data_contacts, op: not_empty}
+    fix: >-
+      Neither the notice nor any page read publishes a contact for questions about personal
+      data. Publish the business contact of a person, or the Data Protection Officer, who
+      answers them (s.8(9); Rules r.9).
+
+  - id: N9
+    version: 1
+    title: The notice gives the grievance route and a response period of at most 90 days
+    legal:
+      - ref: Act s.13(1)–(2)
+        source: ACT p.10
+        quote: "13. (1) A Data Principal shall have the right to have readily available means of grievance redressal provided by a Data Fiduciary or Consent Manager in respect of any act or omission of such Data Fiduciary or Consent Manager regarding the performance of its obligations in relation to the personal data of such Data Principal or the exercise of her rights under the provisions of this Act and the rules made thereunder. (2) The Data Fiduciary or Consent Manager shall respond to any grievances referred to in sub-section (1) within such period as may be prescribed from the date of its receipt for all or any class of Data Fiduciaries."
+      - ref: Rules r.14(3), as printed
+        source: RULES p.30
+        quote: "(3) Every Data Fiduciary and Consent Manager shall prominently publish on its website or app, or both, as the case may be, within a reasonable period not exceeding ninety days under its grievance redressal system for responding to the grievances of Data Principals and shall, for ensuring the effectiveness of the system in responding within such period, implement appropriate technical and organisational measures."
+    basis: our reading
+    class: B
+    scored: true
+    weight: 1
+    sources: [policy, page]
+    pass_if:
+      all:
+        - {path: policy.grievance.present, op: eq, value: true}
+        - {path: policy.grievance_days, op: le, value: 90}
+    fix: >-
+      The notice at {page.privacy_links.url} needs both a grievance route and a response
+      period of at most 90 days; the period found is {policy.grievance_days} days. Rule
+      14(3) is garbled as printed, so the 90-day limit is our reading.
+
+  # --- consent (C) ---
 
   - id: C1
     version: 1
@@ -50,7 +230,7 @@ rules:
       process personal data and whether a legitimate use (s.7) applies.
 
   - id: C2
-    version: 1
+    version: 2
     title: When trackers are present, the site asks for consent through an action by the user
     legal:
       - ref: Act s.6(1)
@@ -62,9 +242,16 @@ rules:
     basis: our reading
     class: A
     scored: true
-    weight: 2
+    weight: 1
     sources: [runtime, consent]
-    applies_if: {path: runtime.trackers_before_action, op: not_empty}
+    # Trackers are present if they load before any choice, or after "accept" on a banner
+    # (judgement call 1 in docs/fake-sites.md: such a site passes).
+    applies_if:
+      any:
+        - {path: runtime.trackers_before_action, op: not_empty}
+        - all:
+            - {path: consent.banner_found, op: eq, value: true}
+            - {path: consent.trackers_after_accept, op: not_empty}
     pass_if:
       all:
         - {path: consent.banner_found, op: eq, value: true}
@@ -73,3 +260,237 @@ rules:
       Trackers load ({runtime.trackers_before_action.host}) but no consent request that
       needs a clear action by the visitor was found. Ask for consent with a real choice
       before loading them; a notice-only banner ("by continuing you agree") is not enough.
+
+  - id: C3
+    version: 1
+    title: Withdrawing consent is about as easy as giving it
+    legal:
+      - ref: Act s.6(4)
+        source: ACT p.5
+        quote: "(4) Where consent given by the Data Principal is the basis of processing of personal data, such Data Principal shall have the right to withdraw her consent at any time, with the ease of doing so being comparable to the ease with which such consent was given."
+      - ref: Rules r.3(c)(i)
+        source: RULES p.25
+        quote: "(i) withdraw her consent, with the ease of doing so being comparable to that with which such consent was given;"
+    basis: stated in the law
+    class: B
+    scored: true
+    weight: 1
+    sources: [consent]
+    # Only where consent is asked by a real action; a notice-only bar has none to withdraw.
+    applies_if:
+      all:
+        - {path: consent.banner_found, op: eq, value: true}
+        - {path: consent.banner.affirmative_action, op: eq, value: true}
+    # Our method (docs/how-it-works/rule-engine.md): after accepting, a control stays on
+    # the page, and reaching "reject" through it takes at most 2 clicks more than
+    # accepting did (open the control, plus one more layer).
+    pass_if:
+      all:
+        - {path: consent.withdrawal_found, op: eq, value: true}
+        - {path: consent.withdrawal.extra_steps, op: le, value: 2}
+    fix: >-
+      After accepting, withdrawing must be about as easy as accepting (s.6(4)). Found:
+      control {consent.withdrawal.text}, {consent.withdrawal.steps_to_withdraw} clicks to
+      withdraw against {consent.withdrawal.steps_to_accept} to accept. Keep a "Cookie
+      settings" control on every page that reopens the choice with a reject option; an
+      email address alone is not comparable to one click.
+
+  - id: C3b
+    version: 1
+    title: "Unscored indicator: a reject option is on the banner's first layer"
+    legal:
+      - ref: Act s.6(1)
+        source: ACT p.5
+        quote: "The consent given by the Data Principal shall be free,"
+    basis: our reading
+    class: B
+    scored: false
+    weight: 0
+    sources: [consent]
+    applies_if: {path: consent.banner_found, op: eq, value: true}
+    pass_if: {path: consent.banner.has_reject_first_layer, op: eq, value: true}
+    fix: >-
+      The banner offers no reject on its first layer (reject found on layer
+      {consent.banner.reject_layer}). Put "Reject all" next to "Accept all". The Act does not
+      require this; it bears on "free" consent (s.6(1)) by analogy only.
+
+  - id: C4
+    version: 1
+    title: "Indicator: no tracker requests or tracking cookies after the user refuses"
+    legal:
+      - ref: Act s.4(1)
+        source: ACT p.4
+        quote: "4. (1) A person may process the personal data of a Data Principal only in accordance with the provisions of this Act and for a lawful purpose,— (a) for which the Data Principal has given her consent; or (b) for certain legitimate uses."
+      - ref: Act s.7(a)
+        source: ACT p.6
+        quote: "7. A Data Fiduciary may process personal data of a Data Principal for any of following uses, namely:— (a) for the specified purpose for which the Data Principal has voluntarily provided her personal data to the Data Fiduciary, and in respect of which she has not indicated to the Data Fiduciary that she does not consent to the use of her personal data."
+    basis: our reading
+    class: A
+    scored: true
+    weight: 1
+    sources: [consent]
+    applies_if:
+      all:
+        - {path: consent.banner_found, op: eq, value: true}
+        - {path: consent.banner.affirmative_action, op: eq, value: true}
+    # Only what is new after "reject" (judgement call 13): earlier cookies are C1's.
+    pass_if:
+      all:
+        - {path: consent.trackers_after_reject, op: empty}
+        - {path: consent.tracking_cookies_after_reject, op: empty}
+    fix: >-
+      After "reject", trackers still loaded ({consent.trackers_after_reject.host}) and
+      tracking cookies were set ({consent.tracking_cookies_after_reject.name}). Load nothing
+      the visitor refused.
+
+  - id: C5
+    version: 1
+    title: No consent is collected through a pre-ticked box
+    legal:
+      - ref: Act s.6(1)
+        source: ACT p.5
+        quote: "unconditional and unambiguous with a clear affirmative action"
+    basis: our reading
+    class: A
+    scored: true
+    weight: 1
+    sources: [page]
+    applies_if: {path: page.forms, op: not_empty}
+    pass_if: {path: page.preticked_consent_forms, op: empty}
+    fix: >-
+      On {page.preticked_consent_forms.page_url} the consent box
+      "{page.preticked_consent_forms.pre_ticked_consent}" is ticked before the visitor acts.
+      Leave it unticked: consent needs a clear affirmative action (s.6(1)).
+
+  - id: C6
+    version: 1
+    title: "Indicator: consent forms show a notice, or a link to one, at the request"
+    legal:
+      - ref: Act s.5(1)
+        source: ACT p.4
+        quote: "Every request made to a Data Principal under section 6 for consent shall be accompanied or preceded by a notice given by the Data Fiduciary to the Data Principal,"
+    basis: our reading
+    class: B
+    scored: false
+    weight: 0
+    sources: [page]
+    applies_if: {path: page.consent_forms, op: not_empty}
+    pass_if: {path: page.consent_forms_without_notice, op: empty}
+    fix: >-
+      The consent form on {page.consent_forms_without_notice.page_url} asks for
+      {page.consent_forms_without_notice.personal_fields} with no notice or privacy link
+      beside it. Show the notice, or a link to it, at the form (s.5(1)).
+
+  # --- children (K) ---
+
+  - id: K1
+    version: 1
+    title: "Indicator: the policy says how children's (under 18) data is handled"
+    legal:
+      - ref: Act s.9(1), as enacted
+        source: ACT p.8
+        quote: "9. (1) The Data Fiduciary shall, before processing any personal data of a child or a person with disability who has a lawful guardian obtain verifiable consent of the parent of such child or the lawful guardian, as the case may be, in such manner as may be prescribed."
+      - ref: Act s.2(f)
+        source: ACT p.2
+        quote: "(f) “child” means an individual who has not completed the age of eighteen years;"
+    basis: our reading
+    class: B
+    scored: false
+    weight: 0
+    sources: [policy, page]
+    pass_if: {path: policy.children.present, op: eq, value: true}
+    fix: >-
+      The notice at {page.privacy_links.url} does not say how children's data is handled.
+      Say how verifiable parental consent is obtained for anyone under 18 (s.9(1); Rules
+      r.10). The Act does not require the notice to say this.
+
+  - id: K2
+    version: 1
+    title: "Indicator: no tracking or ad-targeting requests on a site aimed at under-18s"
+    legal:
+      - ref: Act s.9(3)
+        source: ACT p.8
+        quote: "(3) A Data Fiduciary shall not undertake tracking or behavioural monitoring of children or targeted advertising directed at children."
+    basis: our reading
+    class: B
+    scored: true
+    weight: 1
+    sources: [site, runtime, consent]
+    # Only sites tagged by hand as child-directed (data/sites.csv); s.9(3) has no consent
+    # exception, so trackers after "accept" count too.
+    applies_if: {path: site.child_directed, op: eq, value: true}
+    pass_if:
+      all:
+        - {path: runtime.trackers_before_action, op: empty}
+        - not:
+            all:
+              - {path: consent.banner_found, op: eq, value: true}
+              - {path: consent.trackers_after_accept, op: not_empty}
+    fix: >-
+      This site is tagged as aimed at children, and trackers load
+      ({runtime.trackers_before_action.host} {consent.trackers_after_accept.host}). s.9(3)
+      bans tracking and targeted advertising directed at children, with or without consent;
+      an educational institution's own tracking for education or safety is exempt (Rules
+      r.12).
+
+  # --- retention, breach, security (R, B, S) ---
+
+  - id: R1
+    version: 1
+    title: "Indicator: the policy states how long data is kept or when it is erased"
+    legal:
+      - ref: Act s.8(7)
+        source: ACT p.7–8
+        quote: "(7) A Data Fiduciary shall, unless retention is necessary for compliance with any law for the time being in force,— (a) erase personal data, upon the Data Principal withdrawing her consent or as soon as it is reasonable to assume that the specified purpose is no longer being served, whichever is earlier; and (b) cause its Data Processor to erase any personal data that was made available by the Data Fiduciary for processing to such Data Processor."
+    basis: our reading
+    class: B
+    scored: false
+    weight: 0
+    sources: [policy, page]
+    pass_if: {path: policy.retention.present, op: eq, value: true}
+    fix: >-
+      The notice at {page.privacy_links.url} gives no retention period or erasure rule. Say
+      how long data is kept and when it is erased (readiness for s.8(7) and Rules r.8).
+
+  - id: B1
+    version: 1
+    title: "Indicator: the policy says affected users will be told of a breach"
+    legal:
+      - ref: Act s.8(6)
+        source: ACT p.7
+        quote: "(6) In the event of a personal data breach, the Data Fiduciary shall give the Board and each affected Data Principal, intimation of such breach in such form and manner as may be prescribed."
+    basis: our reading
+    class: B
+    scored: false
+    weight: 0
+    sources: [policy, page]
+    pass_if: {path: policy.breach.present, op: eq, value: true}
+    fix: >-
+      The notice at {page.privacy_links.url} does not say that affected users will be told
+      of a personal data breach (readiness for s.8(6) and Rules r.7(1)).
+
+  - id: S1
+    version: 1
+    title: "Signal: pages that collect personal data are served and submitted over HTTPS"
+    legal:
+      - ref: Act s.8(5)
+        source: ACT p.7
+        quote: "(5) A Data Fiduciary shall protect personal data in its possession or under its control, including in respect of any processing undertaken by it or on its behalf by a Data Processor, by taking reasonable security safeguards to prevent personal data breach."
+      - ref: Rules r.6(1)(a)
+        source: RULES p.26
+        quote: "(a) appropriate data security measures, such as securing of personal data through encryption, obfuscation, masking or the use of virtual tokens mapped to that personal data;"
+    basis: our reading
+    class: A
+    scored: false
+    weight: 0
+    sources: [transport]
+    # HSTS is reported alongside (transport.hsts), not required (judgement call 6).
+    pass_if:
+      all:
+        - {path: transport.https_enforced, op: eq, value: true}
+        - {path: transport.insecure_form_posts, op: empty}
+    fix: >-
+      Serve every page over HTTPS and redirect plain HTTP to it (HTTPS enforced:
+      {transport.https_enforced}). Forms sent over plain HTTP:
+      {transport.insecure_form_posts.page_url} posting to
+      {transport.insecure_form_posts.action}. HSTS sent: {transport.hsts}.

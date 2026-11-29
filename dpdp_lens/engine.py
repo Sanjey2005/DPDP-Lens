@@ -105,6 +105,8 @@ class _Run:
             return len(value) == 0
         if c.op == "not_empty":
             return len(value) > 0
+        if c.op == "le":
+            return value <= c.value
         return value == c.value
 
 

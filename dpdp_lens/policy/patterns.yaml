@@ -5,29 +5,49 @@
 # the text. A part is found when one passage (a sentence) matches one of its `match` items.
 # A match item is a regex, or a list of regexes that must all match the same passage.
 # Regexes are Python `re`, case-insensitive. Write `\b` for word boundaries.
-version: 0.1.0
+version: 0.2.0  # 0.2.0: heading-and-list notices (N2, N3); means needed for N4, N5; erasure periods (R1)
 
 checks:
   N2:
     field: personal_data
     title: Notice lists the personal data collected
+    # Either one sentence names data items and says they are collected, or a heading such
+    # as "Personal data we collect" sits above a list whose items name data.
     parts:
       - name: named data items
         match:
           - - \b(?:collect\w*|gather\w*|obtain\w*|receiv\w*|captur\w*|record\w*|includ\w*|provid\w*|such as|like)\b
             - \b(?:e-?mail(?:\s+(?:address|id))?|(?:mobile|phone|telephone|contact)\s+(?:number|no)|date\s+of\s+birth|postal\s+address|ip\s+address(?:es)?|internet\s+protocol|gender|payment\s+(?:information|details|instrument)|card\s+(?:number|details)|bank\s+account|location|device\s+(?:id|information))\b
             - \b(?:personal|information|data|details)\b
+          - ^\s*(?:[-•*]\s*)?(?:your\s+)?(?:full\s+)?(?:name|e-?mail(?:\s+address)?|(?:mobile|phone|telephone)\s+number|date\s+of\s+birth|postal\s+address|ip\s+address|(?:cookie|device)\s+identifiers?)\b
+      - name: said to be collected
+        match:
+          - - \b(?:collect\w*|gather\w*|obtain\w*|receiv\w*|captur\w*|record\w*|includ\w*|provid\w*|such as|like)\b
+            - \b(?:e-?mail(?:\s+(?:address|id))?|(?:mobile|phone|telephone|contact)\s+(?:number|no)|date\s+of\s+birth|postal\s+address|ip\s+address(?:es)?|internet\s+protocol|gender|payment\s+(?:information|details|instrument)|card\s+(?:number|details)|bank\s+account|location|device\s+(?:id|information))\b
+            - \b(?:personal|information|data|details)\b
+          - ^\s*(?:the\s+)?(?:personal\s+(?:data|information)|information|data)\s+(?:that\s+)?we\s+(?:collect|process|hold)\s*$
 
   N3:
     field: purposes
     title: Notice states the purposes
+    # A sentence of purpose, or a heading such as "Why we use it" above "to ..." items.
+    # "provide to us" is not a purpose.
     parts:
       - name: purposes of use
         match:
-          - \b(?:use|uses|process|processes|collect|collects)\s+(?:the\s+|your\s+|such\s+|this\s+|these\s+|any\s+)?(?:[\w-]+\s+){0,3}(?:information|data|details)\b[^.;:]{0,80}?\b(?:to|for)\b
+          - \b(?:use|uses|process|processes|collect|collects)\s+(?:the\s+|your\s+|such\s+|this\s+|these\s+|any\s+)?(?:[\w-]+\s+){0,3}(?:information|data|details)\b[^.;:]{0,80}?\b(?:to|for)\b(?!\s+(?:us|you|we|them|it)\b)
           - - \b(?:information|data|details)\b
             - \b(?:is|are|will\s+be|may\s+be|shall\s+be|be)\s+used\s+(?:to|for|only|solely)\b
           - \bpurposes?\s+(?:for\s+which|of\s+(?:collect\w*|process\w*|us(?:e|ing)))\b
+          - ^\s*(?:[-•*]\s*)?to\s+(?:create|manage|provide|send|measure|improve|show|process|deliver|fulfil\w*|contact|personali[sz]e|offer|operate|verify|prevent)\b
+      - name: said to be purposes
+        match:
+          - \b(?:use|uses|process|processes|collect|collects)\s+(?:the\s+|your\s+|such\s+|this\s+|these\s+|any\s+)?(?:[\w-]+\s+){0,3}(?:information|data|details)\b[^.;:]{0,80}?\b(?:to|for)\b(?!\s+(?:us|you|we|them|it)\b)
+          - - \b(?:information|data|details)\b
+            - \b(?:is|are|will\s+be|may\s+be|shall\s+be|be)\s+used\s+(?:to|for|only|solely)\b
+          - \bpurposes?\s+(?:for\s+which|of\s+(?:collect\w*|process\w*|us(?:e|ing)))\b
+          - ^\s*(?:why|how)\s+we\s+(?:use|process|collect)\b[^.]{0,30}$
+          - ^\s*(?:the\s+)?purposes?\b[^.]{0,40}$
 
   N4:
     field: withdrawal
@@ -35,8 +55,10 @@ checks:
     parts:
       - name: withdrawing consent
         match:
+          # the means must be in the same sentence: "You may withdraw your consent" alone gives none
           - - \b(?:withdraw\w*|revok\w*|revocation)\b
             - \bconsent\w*\b
+            - '@|\b(?:e-?mail\w*|write|writing|contact\w*|click\w*|link|button|settings|preferences|unsubscrib\w*|opt[- ]?out|visit\w*|call\w*|form|portal|dashboard)\b'
 
   N5:
     field: rights
@@ -48,6 +70,9 @@ checks:
             - \b(?:rights?\s+to|you\s+(?:may|can|have\s+the\s+right)|request\s+(?:that\s+)?(?:we|us|to)|entitled\s+to)\b
             - \b(?:your|their|a\s+child's|his|her)\s+(?:[\w-]+\s+){0,2}(?:information|data|account|details)\b
           - \bright\s+to\s+(?:access|correct\w*|rectif\w*|eras\w*|delet\w*|nominat\w*)\b
+          - - \b(?:access|correct\w*|rectif\w*|eras\w*|delet\w*|nominat\w*)\b
+            - \b(?:your|their)\s+(?:[\w-]+\s+){0,2}(?:information|data|account|details)\b
+            - '@|\b(?:e-?mail\w*|write|writing|contact\w*|click\w*|link|button|settings|preferences|unsubscrib\w*|opt[- ]?out|visit\w*|call\w*|form|portal|dashboard)\b'
 
   N6:
     field: board_complaint
@@ -99,6 +124,8 @@ checks:
         match:
           - - \b(?:retain\w*|retention|kept|keep|stored)\b
             - \b(?:as\s+long\s+as|for\s+(?:a|the|such)\s+(?:period|duration|time)|no\s+longer\s+than|longer\s+than|until|\d+\s*(?:years?|months?|days?)|(?:one|two|three|five|seven|eight|ten)\s+years?)\b
+          - - \bwe\s+(?:will\s+)?(?:eras|delet|destroy)\w*
+            - \b(?:\d+\s*(?:years?|months?|days?)|(?:one|two|three|five|seven|eight|ten)\s+years?)\b
 
   B1:
     field: breach

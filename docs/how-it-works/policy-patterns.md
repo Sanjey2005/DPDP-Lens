@@ -52,7 +52,9 @@ The expected answers were read by hand and written to `tests/policy_expected.yam
 ## Known limits
 
 - **It finds words, not meaning.** "We do not collect your name or email address" counts as naming data items (N2). A heading like "Data Breach Notification" counts for B1 if the next sentence says "notify". This is what the `llm+entail` mode (task 3.5) is for, and RQ3 measures the difference.
-- **One sentence at a time.** A list with one item per line ("Name", "Email ID", ...) is only found if some other sentence also names items. Purposes given as a bullet list after "to:" are found through the lead-in sentence.
+- **One sentence at a time**, with one exception added in 0.2.0 (task 1.9): a heading such as "Personal data we collect" or "Why we use it" with list items under it ("your email address", "to send you the newsletter") counts for N2 and N3, because both parts are found, each in its own line. The heading and an item must both be there; neither alone is enough.
+- **A means, not a mention (0.2.0).** N4 and the plain-wording form of N5 need the means in the same sentence (an email address, "write", "button", "settings", a link...). "You may withdraw your consent" alone is absent.
+- **N9's period in days.** `policy.grievance_days` is the longest "within N days/weeks/months/hours" in the N9 quotes, in days (a month is 30, business days count as days); rule N9 needs it to be at most 90.
 - **N3 is the loosest check**: talk of "the purpose for which you provided it" reads as a stated purpose (the known disagreement).
 - **N9 is untested on real text in the "present" direction**: none of the six pages states a grievance response period. Only the synthetic test covers it.
 - **N6 and B1 have one real "present" each.**

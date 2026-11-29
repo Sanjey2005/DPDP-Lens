@@ -14,8 +14,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # 1.1: page and transport fields (1.6); 1.2: consent reject layer, cookies after
-# reject, withdrawal (1.5).
-FACTS_SCHEMA_VERSION = "1.2"
+# reject, withdrawal (1.5); 1.3: site metadata, grievance response days, extra
+# withdrawal steps (1.9).
+FACTS_SCHEMA_VERSION = "1.3"
 
 
 class Source(StrEnum):
@@ -27,6 +28,7 @@ class Source(StrEnum):
     transport = "transport"
     policy = "policy"
     apk = "apk"
+    site = "site"
 
 
 class Strict(BaseModel):
@@ -106,6 +108,8 @@ class Withdrawal(Fact):
     in_page: bool  # False: a link to another page, which the collector did not follow
     steps_to_withdraw: int | None = None  # clicks to reach "reject"; None = not counted
     steps_to_accept: int | None = None  # clicks it took to accept, for comparison
+    # steps_to_withdraw - steps_to_accept; None if either is not known (C3 compares it)
+    extra_steps: int | None = None
 
 
 class ConsentFacts(SourceFacts):
@@ -204,6 +208,9 @@ class PolicyFacts(SourceFacts):
     children: PolicyFinding | None = None
     retention: PolicyFinding | None = None
     breach: PolicyFinding | None = None
+    # The longest response period stated in the grievance passages, in days (N9).
+    # None when no grievance finding states one.
+    grievance_days: int | None = None
 
 
 # --- apk: placeholder until the Android add-on ---
@@ -214,8 +221,17 @@ class ApkFacts(SourceFacts):
     tracker_libraries: list[str] | None = None
 
 
+# --- site: what we know about the site from our own sample, not from scanning it ---
+
+
+class SiteFacts(SourceFacts):
+    """Hand-made metadata. Evidence names the list it came from (data/sites.csv)."""
+
+    child_directed: bool | None = None  # tagged as aimed at under-18s (K2)
+
+
 class Facts(Strict):
-    schema_version: Literal["1.2"] = FACTS_SCHEMA_VERSION
+    schema_version: Literal["1.3"] = FACTS_SCHEMA_VERSION
     target: str
     scan_date: date
     runtime: RuntimeFacts | None = None
@@ -224,3 +240,4 @@ class Facts(Strict):
     transport: TransportFacts | None = None
     policy: PolicyFacts | None = None
     apk: ApkFacts | None = None
+    site: SiteFacts | None = None

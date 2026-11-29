@@ -44,7 +44,7 @@ NEAR_MISS = {
 
 
 def test_patterns_cover_every_policy_topic():
-    topics = set(PolicyFacts.model_fields) - {"evidence", "language"}
+    topics = set(PolicyFacts.model_fields) - {"evidence", "language", "grievance_days"}
     assert set(FIELD.values()) == topics
 
 

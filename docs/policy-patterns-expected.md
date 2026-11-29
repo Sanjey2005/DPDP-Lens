@@ -4,7 +4,7 @@ Written from `tests/policy_expected.yaml`; a test checks that every row here mat
 
 **How to spot-check:** open `data/policies/<P-id>.txt`, search for the snippet, and say whether you agree with the expected answer. For an "absent", search the text for the topic and confirm nothing is there. Change the YAML where you disagree; the real-policy test then shows whether patterns mode agrees with you.
 
-Patterns version: `0.1.0`.
+Patterns version: `0.2.0` (task 1.9 changed N2–N5 and R1 for heading-and-list notices; every answer below still holds).
 
 ## Answers
 

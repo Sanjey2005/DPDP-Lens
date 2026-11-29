@@ -20,7 +20,10 @@ def collect_command(args):
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out = Path(args.out or f"evidence/scans/{stamp}-{host}")
     deny = DENY_FILE.read_text("utf-8").split() if DENY_FILE.is_file() else []
-    facts = scan_site(args.url, out, proxy=args.proxy, deny=deny)
+    from dpdp_lens.site import site_facts
+
+    site = site_facts(host)
+    facts = scan_site(args.url, out, proxy=args.proxy, deny=deny, site=site)
     record = json.loads((out / "runtime.json").read_text("utf-8"))
     requests = [r for v in record["visits"] for r in v["requests"]]
     shots = [s for v in record["visits"] for s in v["snapshots"]]
