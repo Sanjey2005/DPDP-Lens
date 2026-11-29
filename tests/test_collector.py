@@ -207,7 +207,9 @@ def test_sec_scan_05_and_06_no_typing_no_submit_no_dangerous_clicks(fake_web, tm
 def test_consent_click_is_allowed_and_splits_before_from_after(fake_web, tmp_path):
     with Collector(home("compliant"), tmp_path, **options(fake_web)) as c:
         visit = c.visit(home("compliant"))
-        assert visit.click_consent(visit.page.get_by_role("button", name="Accept all"))
+        banner = visit.page.get_by_role("dialog", name="Cookie consent")
+        accept = banner.get_by_role("button", name="Accept all")
+        assert visit.click_consent(accept, banner=banner)
         visit.snapshot("after accept")
     requests = runtime(tmp_path)["visits"][0]["requests"]
     before = {r["host"] for r in requests if r["phase"] == "before_action"}
@@ -259,10 +261,11 @@ def test_sec_scan_10_deny_list(fake_web, tmp_path):
 
 
 def test_sec_brw_03_over_limit_file_is_refused_with_a_reason(fake_web, tmp_path):
+    # The page (663 bytes) is shown; its screenshot is larger than the cap.
     collect(
         home("compliant"),
         tmp_path,
-        **options(fake_web, limits=Limits(max_file_bytes=500)),
+        **options(fake_web, limits=Limits(max_file_bytes=2000)),
     )
     shot = runtime(tmp_path)["visits"][0]["snapshots"][0]
     assert shot["screenshot"] is None
@@ -360,3 +363,176 @@ def test_cli_collect_writes_a_scan_folder(fake_web, tmp_path, capsys):
     assert "status: ok" in capsys.readouterr().out
     assert runtime(tmp_path)["page_loads"] == 1
     assert (tmp_path / "facts.json").is_file()
+
+
+# --- security review follow-ups ---
+
+
+def test_sec_scan_04_watchdog_stops_a_hung_page_at_the_deadline(fake_web, tmp_path):
+    limits = Limits(settle_s=2, site_s=6)
+    with Collector(
+        home("compliant"), tmp_path, **options(fake_web, limits=limits)
+    ) as c:
+        visit = c.visit(home("compliant"))
+        visit.page.evaluate(
+            "setTimeout(() => { while (true) {} }, 0)"
+        )  # a hostile script
+        visit.snapshot("hung")  # page.title() never returns on its own
+        assert c.visit("https://compliant.test/privacy") is None
+    record = runtime(tmp_path)
+    assert record["status"] == "failed: time"
+    assert "watchdog" in record["detail"]
+
+
+def test_subframes_get_only_and_capped_prefetch_refused(fake_web, tmp_path):
+    limits = Limits(settle_s=2, max_frames_per_visit=5)
+    with Collector(
+        home("compliant"), tmp_path, **options(fake_web, limits=limits)
+    ) as c:
+        visit = c.visit(home("compliant"))
+        visit.page.evaluate(
+            """() => {  // a hostile page: many same-site frames, a POST aimed at a frame
+              for (let i = 0; i < 12; i++) {
+                const f = document.createElement('iframe'); f.src = '/frame' + i;
+                document.body.appendChild(f);
+              }
+              document.body.insertAdjacentHTML('beforeend',
+                '<iframe name="sink"></iframe><form id="p" method="post" action="/posted"' +
+                ' target="sink"><input name="x" value="1"></form>' +
+                '<link rel="prefetch" href="/prefetched">');
+              document.getElementById('p').submit();
+              const s = document.createElement('script'); s.type = 'speculationrules';
+              s.textContent = JSON.stringify({
+                prefetch: [{source: 'list', urls: ['/spec-prefetch'], eagerness: 'immediate'}],
+                prerender: [{source: 'list', urls: ['/spec-prerender'], eagerness: 'immediate'}]});
+              document.head.appendChild(s);
+            }"""
+        )
+        visit.page.wait_for_timeout(2000)
+    paths = [(h.method, h.path) for h in hits(fake_web, "compliant")]
+    assert not [p for p in paths if p[0] != "GET"]
+    assert len([p for p in paths if p[1].startswith("/frame")]) <= 5
+    assert not {"/prefetched", "/spec-prefetch", "/spec-prerender"} & {
+        p[1] for p in paths
+    }
+
+
+def test_click_consent_needs_a_banner_and_never_submits(fake_web, tmp_path):
+    with Collector(home("compliant"), tmp_path, **options(fake_web)) as c:
+        visit = c.visit(home("compliant"))
+        page = visit.page
+        banner = page.get_by_role("dialog", name="Cookie consent")
+        page.evaluate(
+            """() => {
+              const b = document.querySelector('[role=dialog]');
+              b.insertAdjacentHTML('beforeend',
+                '<button form="f">Accept all cookies</button>' +
+                '<button type="button">Accept and pay</button>' +
+                '<button type="button">Confirm purchase</button>');
+              document.body.insertAdjacentHTML('beforeend',
+                '<form id="f" method="post" action="/consent-post"></form>' +
+                '<button type="button" id="outside">Accept all</button>');
+            }"""
+        )
+        accept = banner.get_by_role("button", name="Accept all", exact=True)
+        assert not visit.click_consent(accept)  # no banner given
+        assert not visit.click_consent(accept, banner=page.locator("body"))
+        assert not visit.click_consent(page.locator("#outside"), banner=banner)
+        for name in ("Accept all cookies", "Accept and pay", "Confirm purchase"):
+            assert not visit.click_consent(
+                banner.get_by_role("button", name=name), banner=banner
+            )
+        assert visit.click_consent(accept, banner=banner)
+    assert not [h for h in hits(fake_web, "compliant") if h.method != "GET"]
+    actions = json.loads((tmp_path / "actions.json").read_text("utf-8"))
+    assert [a["action"] for a in actions].count("click refused") == 6
+    assert [a["action"] for a in actions].count("click") == 1
+
+
+def test_robots_fetch_waits_for_the_page_budget(fake_web, tmp_path):
+    with Collector(home("many-pages"), tmp_path, **options(fake_web)) as c:
+        for i in range(8):
+            c.visit(f"https://many-pages.test/p{i + 1}")
+        c.visit(home("compliant"))  # budget spent: not even robots.txt is fetched
+    assert hits(fake_web, "compliant") == []
+
+
+def test_action_log_is_capped(fake_web, tmp_path):
+    limits = Limits(settle_s=2, max_log_entries=10)
+    with Collector(
+        home("many-pages"), tmp_path, **options(fake_web, limits=limits)
+    ) as c:
+        for i in range(20):
+            c.visit(f"https://many-pages.test/p{i + 1}")
+    actions = json.loads((tmp_path / "actions.json").read_text("utf-8"))
+    assert len(actions) == 11 and actions[-1]["action"] == "log truncated"
+
+
+def test_sec_evid_03_cookie_values_redacted_from_saved_html_and_text(
+    fake_web, tmp_path
+):
+    with Collector(home("no-banner"), tmp_path, **options(fake_web)) as c:
+        visit = c.visit(home("no-banner"))
+        visit.page.evaluate(
+            """() => document.body.insertAdjacentHTML('beforeend',
+                 '<p>' + document.cookie + '</p><p>' + encodeURIComponent(document.cookie) + '</p>')"""
+        )
+        visit.snapshot("leaky")
+    shot = runtime(tmp_path)["visits"][0]["snapshots"][-1]
+    for key in ("html", "text"):
+        saved = (tmp_path / shot[key]).read_text("utf-8")
+        assert "_ga=" in saved and COOKIE_SENTINEL not in saved
+
+
+def test_scrub_url_drops_userinfo_values_and_bare_tokens():
+    from dpdp_lens.collect.collector import scrub_text, scrub_url
+
+    assert (
+        scrub_url("https://u:pw@x.test:8443/a?tok3n&k=v&e=#f")
+        == "https://x.test:8443/a?k=&e="
+    )
+    assert scrub_url("http://[::1]:80/?a=1") == "http://[::1]:80/?a="
+    message = (
+        "net::ERR_FAILED at https://x.test/p?sid=s3cret and http://a:b@y.test/?t0ken"
+    )
+    assert (
+        scrub_text(message)
+        == "net::ERR_FAILED at https://x.test/p?sid= and http://y.test/"
+    )
+
+
+def test_oversized_document_is_refused_before_it_is_shown(fake_web, tmp_path):
+    limits = Limits(settle_s=2, max_file_bytes=1_000_000)
+    with Collector(home("endless"), tmp_path, **options(fake_web, limits=limits)) as c:
+        assert not c.visit("https://endless.test/huge").snapshots
+    events = runtime(tmp_path)["visits"][0]["events"]
+    assert [e["event"] for e in events] == ["document refused"]
+
+
+def test_static_speculation_rules_are_neutralised():
+    from dpdp_lens.collect.collector import SPECULATION_TAG
+
+    html = (
+        b'<script type="speculationrules">{}</script><SCRIPT TYPE = speculationrules>'
+    )
+    out = SPECULATION_TAG.sub(rb"\1text/x-dpdp-lens-off", html)
+    assert (
+        b"speculationrules" not in out.lower()
+        and out.count(b"text/x-dpdp-lens-off") == 2
+    )
+
+
+def test_sec_brw_09_webrtc_finds_no_candidate_address(fake_web, tmp_path):
+    with Collector(home("compliant"), tmp_path, **options(fake_web)) as c:
+        visit = c.visit(home("compliant"))
+        candidates = visit.page.evaluate(
+            """() => new Promise(done => {
+              const found = [], pc = new RTCPeerConnection(
+                {iceServers: [{urls: 'stun:stun.unreachable.test:3478'}]});
+              pc.createDataChannel('x');
+              pc.onicecandidate = e => { if (e.candidate) found.push(e.candidate.candidate); };
+              pc.createOffer().then(o => pc.setLocalDescription(o));
+              setTimeout(() => done(found), 1500);
+            })"""
+        )
+    assert candidates == []

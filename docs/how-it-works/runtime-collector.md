@@ -1,6 +1,6 @@
 # Runtime collector (task 1.3)
 
-Files: `dpdp_lens/collect/collector.py`, CLI `dpdp collect`, tests `tests/test_collector.py`.
+Files: `dpdp_lens/collect/collector.py`, `dpdp_lens/collect/robots.py`, CLI `dpdp collect`, tests `tests/test_collector.py`, `tests/test_robots.py`.
 
 ## What it does
 
@@ -25,24 +25,27 @@ Every page load, in every visit, passes one function (`Visit._gate`) **before** 
 
 | Rule (masterplan 8.2) | How |
 |---|---|
-| robots.txt | Fetched once per origin with our user agent. 4xx = no rules; 5xx or unreachable = everything disallowed (RFC 9309). If nothing has been shown yet the scan ends as `robots`. |
+| robots.txt | Fetched once per origin with our user agent, only after the budget and gap checks pass, and for at most 8 origins. 4xx = no rules; 5xx or unreachable = everything disallowed. Matched as RFC 9309 says (`robots.py`): groups for `DPDP-Lens` merged (else the `*` groups), longest rule wins, `Allow` wins a tie, `*` and `$` wildcards. Python's `urllib.robotparser` does none of these. If nothing has been shown yet the scan ends as `robots`. |
 | at most 8 page loads | A counter. Redirect hops and pages a script navigates to all count. Later loads are refused and logged. |
 | 3 s between loads | The gate sleeps until 3 s after the previous load. |
-| 5-minute limit | Checked before each load; every browser timeout is cut to the time left. Ends as `failed: time`. |
+| 5-minute limit | Checked before each load; every browser timeout is cut to the time left. A watchdog timer also kills the Playwright driver and browser processes at the deadline, because a page running `while(true){}` can hang `page.title()` for ever. Ends as `failed: time`. |
 | deny list | Domains in `data/deny-list.txt` (not in git) end the scan as `denied` before any request. |
-| no form submit | A navigation that is not a GET is never sent. |
+| no form submit | A navigation that is not a GET is never sent, in the page or in any iframe. |
+| documents over 10 MB | Refused by their declared size before the browser sees them (see limits below). |
+
+**Iframes.** An iframe document is part of the page that embeds it, like an image: it does not count toward the 8 loads, but it must be a GET and a visit gets at most 20 of them, so a page cannot reload frames for ever. **Prefetch** requests (`Sec-Purpose: prefetch`, e.g. `<link rel=prefetch>`) are aborted. **Speculation rules** (`<script type="speculationrules">`, `Speculation-Rules` header) are neutralised: stripped from every document the gate serves, and refused by an init script when a page script sets that script type. On the pinned Chromium some speculative requests never reach Playwright, the feature switches tried did not stop them, and adding `--disable-features` would replace Playwright's own list (all checked).
 
 **Redirects.** A browser follows redirects by itself, and Playwright's interception sees only the first URL. So the gate fetches with redirects switched off; if the answer is a 3xx it hands the browser an empty 3xx and the visit loads the next hop itself, through the gate again. A redirect loop therefore costs at most six counted, spaced loads and ends as `failed: redirects`.
 
-**Only two interactions exist.** `follow_link` accepts only an `<a href>` to an http(s) page and loads it through the gate. `click_consent` accepts only a button-like element, not a submit control in a form, whose text is consent wording ("Accept all", "Reject", "Manage choices", Hindi equivalents). There is no type, fill, press or submit call anywhere. Task 1.5 uses `click_consent`; task 1.6 uses `follow_link`.
+**Only two interactions exist.** `follow_link` accepts only an `<a href>` to an http(s) page and loads it through the gate. `click_consent` accepts only a button-like element, not a submit control in a form, whose text is consent wording ("Accept all", "Reject", "Manage choices", Hindi equivalents). It must also be given the banner container (`banner=` a Locator, ElementHandle or selector, not `body`), sit inside it, not belong to a form as a submit/reset control (`e.form`, so `<button form="x">` counts), and carry no danger word (buy, pay, order, delete, account, sign in, subscribe, card…). There is no type, fill, press or submit call anywhere. Task 1.5 uses `click_consent`; task 1.6 uses `follow_link`.
 
 ## Other protections
 
-- **Fresh browser context per visit**, fresh browser process per scan. Downloads off; service workers blocked; no permissions granted; dialogs dismissed; popups refused and closed.
+- **Fresh browser context per visit**, fresh browser process per scan. Downloads off; service workers blocked; no permissions granted; dialogs dismissed; popups refused and closed; WebRTC may use no UDP outside the proxy (`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`), so a page finds no candidate address.
 - **Honest user agent**: the browser's real string plus `DPDP-Lens/<version> (+https://github.com/Sanjey2005/DPDP-Lens; academic research)`. A 401/403/429 or a challenge page ends the scan as `blocked`; it is never retried or worked around.
 - **A memory-eating page** crashes its tab fast (the JS heap is capped at 512 MB) and the scan ends as `failed: resource`.
-- **Caps**: requests recorded per visit (1000), URL length, text size, 10 MB per file, 50 MB per scan (`failed: evidence size`). Each cap leaves a note.
-- **No personal data kept**: cookie values are never copied (name, domain, path, flags, expiry only); query-string values are dropped from every recorded URL (the keys stay, e.g. `collect?page=`); no headers or bodies are stored.
+- **Caps**: requests recorded per visit (1000), URL length, text size, 10 MB per file and per document, 50 MB per scan (`failed: evidence size`), 5000 entries in `actions.json` and in each visit's events. Each cap leaves a note.
+- **No personal data kept**: cookie values are never copied (name, domain, path, flags, expiry only), and any value of 8 or more characters that a page writes into its own HTML or text is replaced by `[cookie value]` before saving. Query-string values, bare query tokens and `user:password@` are dropped from every recorded URL, including URLs inside error messages (the keys stay, e.g. `collect?page=`). No headers or bodies are stored.
 - **Browser-internal traffic** (Chromium's own update or account calls) is not page traffic, so Playwright never reports it and it never reaches the evidence.
 - **Only this package imports a browser or HTTP client.** A test reads the import graph and fails otherwise (SEC-SCAN-08).
 
@@ -60,3 +63,7 @@ All tests use the fake sites through the local proxy (`tests/fakesites/`). Time 
 - A document fetched by the gate is fetched by Playwright's own HTTP client, then shown in the browser. It goes through the same proxy and user agent. That client sends plain `http://` through the proxy as a `CONNECT` tunnel to port 80, so the egress proxy (task 2.6) must allow `CONNECT` to port 80 (Squid's default allows only 443).
 - A PDF or other non-HTML document is treated as a download and refused. A privacy policy published only as a PDF needs handling in 1.6.
 - Which third parties are trackers, and which cookies track, is task 1.4.
+- Playwright reads a whole reply into memory before we can measure it. A declared size over the cap is refused unread; a chunked reply is measured after the fact. The egress proxy (2.6) must cap response size.
+- The watchdog finds the driver through `/proc` (Linux) and assumes one scan per process. Elsewhere only the soft deadline holds.
+- The speculation-rules init script can be got around by a script that builds the element through `document.write` or `createContextualFragment`; the egress proxy is the backstop.
+- Short cookie values (under 8 characters) are not redacted from saved HTML: they identify nobody, and replacing them would garble the page.
