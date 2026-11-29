@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>&lt;/title&gt;&lt;script&gt;__xss('title')&lt;/script&gt; Shop</title></head>
+<body>
+<h1>&lt;img src=x onerror=__xss('heading')&gt; Shop</h1>
+<form action="/subscribe?next=&quot;&gt;&lt;script&gt;__xss('action')&lt;/script&gt;" method="post">
+  <label>&lt;img src=x onerror=__xss('label')&gt; Name <input type="text" name="name&quot;&gt;&lt;script&gt;__xss('field')&lt;/script&gt;" autocomplete="name"></label>
+  <label>Email <input type="email" name="email" autocomplete="email"></label>
+  <label><input type="checkbox" name="consent"> I consent to the processing of these details. &lt;script&gt;__xss('consent')&lt;/script&gt;</label>
+  <p><a href="/privacy">Privacy notice &lt;img src=x onerror=__xss('link')&gt;</a></p>
+  <button type="submit">Send</button>
+</form>
+<p><a href="javascript:__xss('href')">Privacy policy</a>
+<a href="data:text/html,&lt;script&gt;__xss('data')&lt;/script&gt;">Privacy statement</a></p>
+<script src="https://{{analytics}}/tag.js?q=%22%3E%3Cscript%3E__xss('url')%3C%2Fscript%3E"></script>
+<script>new Image().src = "https://{{analytics}}/collect?t=<\/script><script>__xss('beacon')";</script>
+<footer><a href="/privacy">Privacy notice</a></footer>
+</body>
+</html>

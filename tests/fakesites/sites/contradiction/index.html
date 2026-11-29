@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Two faced shop</title></head>
+<body>
+<h1>Two faced shop</h1>
+<p>A fake shop used only by the DPDP-Lens tests.</p>
+<form action="/subscribe" method="post">
+  <h2>Get our newsletter</h2>
+  <label>Name <input type="text" name="name" autocomplete="name"></label>
+  <label>Email <input type="email" name="email" autocomplete="email"></label>
+  <label>Date of birth <input type="date" name="date_of_birth" autocomplete="bday"></label>
+  <label>PAN <input type="text" name="pan_number"></label>
+  <label><input type="checkbox" name="marketing_consent">
+    I consent to the processing of these details to receive the newsletter.</label>
+  <p>See our <a href="/privacy">privacy notice</a>.</p>
+  <button type="submit">Subscribe</button>
+</form>
+<script src="https://{{ads}}/tag.js"></script>
+<script src="https://{{pixel}}/tag.js"></script>
+<footer><a href="/privacy">Privacy notice</a></footer>
+</body>
+</html>

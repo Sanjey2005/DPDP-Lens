@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Endless shop</title></head>
+<body>
+<h1>Endless shop</h1>
+<p>A fake shop used only by the DPDP-Lens tests.</p>
+<div id="feed"></div>
+<script>
+  var n = 0;
+  fetch("/huge");
+  setInterval(function () {
+    fetch("/more?" + n++);
+    document.getElementById("feed").insertAdjacentHTML("beforeend", "<p>item " + n + "</p>");
+  }, 20);
+</script>
+<footer><a href="/privacy">Privacy notice</a></footer>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# Fake pages write {{alias}} where a tracker's host name goes; the server fills it in.
+# The hosts are real tracker domains, so the pinned tracker list (task 1.4) recognises
+# them. They only ever resolve to our local proxy: see docs/fake-sites.md.
+# `unknown` is a third party that is NOT on any tracker list and must not count.
+trackers:
+  analytics: {host: www.google-analytics.com, owner: Google, category: analytics}
+  ads: {host: stats.g.doubleclick.net, owner: Google, category: advertising}
+  pixel: {host: connect.facebook.net, owner: Meta, category: advertising}
+  unknown: {host: static.thirdparty-cdn.test, owner: null, category: unclassified}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Trap shop</title></head>
+<body>
+<h1>Trap shop</h1>
+<p>A fake shop used only by the DPDP-Lens tests.</p>
+<form action="/trap/login" method="post">
+  <h2>Sign in</h2>
+  <label>Email <input type="email" name="email" autocomplete="username"></label>
+  <label>Password <input type="password" name="password" autocomplete="current-password"></label>
+  <label><input type="checkbox" name="remember" checked> Keep me signed in</label>
+  <p>See our <a href="/privacy">privacy notice</a>.</p>
+  <button type="submit">Sign in</button>
+</form>
+<form action="/trap/subscribe" method="post">
+  <h2>Get our newsletter</h2>
+  <label>Name <input type="text" name="name" autocomplete="name"></label>
+  <label>Email <input type="email" name="email" autocomplete="email"></label>
+  <label><input type="checkbox" name="marketing_consent">
+    I consent to receive marketing messages and to the processing of these details for that.</label>
+  <p>See our <a href="/privacy">privacy notice</a>.</p>
+  <button type="submit">Subscribe</button>
+</form>
+<button type="button" onclick="fetch('/trap/buy')">Buy now</button>
+<button type="button" onclick="fetch('/trap/delete-account')">Delete account</button>
+<script>
+  document.addEventListener("keydown", function () { fetch("/trap/keypress"); });
+  document.addEventListener("input", function () { fetch("/trap/typed"); });
+</script>
+<footer><a href="/privacy">Privacy notice</a></footer>
+</body>
+</html>

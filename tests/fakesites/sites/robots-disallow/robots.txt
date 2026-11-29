@@ -1,0 +1,5 @@
+User-agent: DPDP-Lens
+Disallow: /
+
+User-agent: *
+Allow: /
