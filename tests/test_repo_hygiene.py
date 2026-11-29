@@ -1,7 +1,7 @@
 import subprocess
 from pathlib import PurePosixPath
 
-FORBIDDEN_DIRS = ("evidence", "results/raw", "data/apks", "data/policies")
+FORBIDDEN_DIRS = ("evidence", "results/raw", "data/apks", "data/policies", ".cache")
 
 
 def forbidden(paths):
@@ -14,7 +14,7 @@ def forbidden(paths):
             s == "data/sites.csv"
             or any(s == d or s.startswith(d + "/") for d in FORBIDDEN_DIRS)
             or (pp.name.startswith(".env") and pp.name != ".env.example")
-            or pp.suffix == ".apk"
+            or pp.suffix in (".apk", ".onnx")
             or (len(pp.parts) == 1 and pp.suffix == ".pdf")
         ):
             bad.append(p)
@@ -31,6 +31,8 @@ def test_forbidden_flags_bad_paths():
         ".env",
         ".env.local",
         "sub/app.apk",
+        ".cache/models/x/tokenizer.json",
+        "dpdp_lens/model.onnx",
         "proposal.pdf",
     ]
     assert forbidden(bad) == bad
