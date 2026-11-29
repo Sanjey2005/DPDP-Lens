@@ -5,10 +5,6 @@ from urllib.parse import urlsplit
 
 from dpdp_lens import __version__
 
-DENY_FILE = Path(
-    "data/deny-list.txt"
-)  # domains that asked not to be scanned; not in git
-
 
 def _scan_setup(args):
     """Scan folder and the options every scan gets: proxy, deny list, site metadata."""
@@ -17,8 +13,8 @@ def _scan_setup(args):
     host = urlsplit(args.url).hostname or "site"
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out = Path(args.out or f"evidence/scans/{stamp}-{host}")
-    deny = DENY_FILE.read_text("utf-8").split() if DENY_FILE.is_file() else []
-    return out, {"proxy": args.proxy, "deny": deny, "site": site_facts(host)}
+    # No deny list passed: the collector reads data/deny-list.txt itself.
+    return out, {"proxy": args.proxy, "site": site_facts(host)}
 
 
 def collect_command(args):
@@ -67,6 +63,27 @@ def audit_command(args) -> int:
     return 0
 
 
+def invite_command(args):
+    from sqlalchemy import create_engine
+
+    from dpdp_lens import db
+    from dpdp_lens.api.auth import create_invite
+
+    with create_engine(db.database_url()).begin() as c:
+        code, expires = create_invite(c)
+    print(f"invite code: {code}")
+    print(f"single use, expires {expires}. Only its hash is stored: copy it now.")
+
+
+def serve_command(args):
+    import uvicorn
+
+    from dpdp_lens.api import create_app
+
+    # No proxy headers: X-Forwarded-For must not fake the address the sign-in limits count.
+    uvicorn.run(create_app(), host=args.host, port=args.port, proxy_headers=False)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="dpdp")
     parser.add_argument("--version", action="version", version=__version__)
@@ -98,9 +115,23 @@ def main(argv=None):
         help="exit 1 when a serious gap (rules marked serious), any scored gap, or "
         "nothing (default) is found; serious and any also fail a scan with no score",
     )
+    invite = commands.add_parser("invite", help="manage sign-up invite codes")
+    invite_commands = invite.add_subparsers(dest="invite_command", required=True)
+    invite_commands.add_parser(
+        "create", help="print a new single-use invite code (valid 14 days)"
+    )
+    serve = commands.add_parser(
+        "serve", help="run the API (database: DPDP_DATABASE_URL)"
+    )
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
     args = parser.parse_args(argv)
     if args.command == "collect":
         collect_command(args)
     elif args.command == "audit":
         return audit_command(args)
+    elif args.command == "invite":
+        invite_command(args)
+    elif args.command == "serve":
+        serve_command(args)
     return 0

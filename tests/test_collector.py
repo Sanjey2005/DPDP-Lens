@@ -277,6 +277,18 @@ def test_sec_scan_10_deny_list(fake_web, tmp_path):
     assert hits(fake_web, "compliant") == []
 
 
+def test_sec_scan_10_deny_list_file_read_by_the_collector(
+    fake_web, tmp_path, monkeypatch
+):
+    # No deny list passed (as a worker would call it): the collector reads the file.
+    deny = tmp_path / "deny-list.txt"
+    deny.write_text("# asked not to be scanned\ncompliant.test  # whole domain\n")
+    monkeypatch.setenv("DPDP_DENY_LIST", str(deny))
+    collect(home("compliant"), tmp_path / "scan", **options(fake_web))
+    assert runtime(tmp_path / "scan")["status"] == "denied"
+    assert hits(fake_web, "compliant") == []
+
+
 # --- hostile pages (SEC-BRW) ---
 
 
