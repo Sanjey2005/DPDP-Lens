@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{#- The task 1.11 report, inside the site layout. Evidence links go to the API's
+    owner-checked evidence route. -#}
+{% block title %}DPDP readiness report · DPDP-Lens{% endblock %}
+{% block content %}
+<div class="report">
+{% include "report_body.html.j2" %}
+</div>
+<p><a href="/scans/{{ scan_id }}">Back to the scan</a> · <a href="/scans">My scans</a></p>
+{% endblock %}

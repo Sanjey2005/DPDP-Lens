@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% set waiting = scan.status in ("queued", "running") %}
+{% block title %}Scan progress · DPDP-Lens{% endblock %}
+{%- block head %}
+{%- if waiting %}
+{#- No script: the page reloads itself until the scan has finished. #}
+<meta http-equiv="refresh" content="3">
+{%- endif %}
+{%- endblock %}
+{% block content %}
+<main>
+<h1>Scan of <code>{{ scan.target_url }}</code></h1>
+<dl class="scan">
+  <dt>Status</dt><dd id="status" class="status-{{ scan.status }}">{{ scan.status }}</dd>
+  <dt>Submitted</dt><dd>{{ scan.created_at.strftime("%Y-%m-%d %H:%M %Z") }}</dd>
+  {%- if scan.started_at %}<dt>Started</dt><dd>{{ scan.started_at.strftime("%Y-%m-%d %H:%M:%S %Z") }}</dd>{% endif %}
+  {%- if scan.finished_at %}<dt>Finished</dt><dd>{{ scan.finished_at.strftime("%Y-%m-%d %H:%M:%S %Z") }}</dd>{% endif %}
+  {%- if scan.score is not none %}<dt>Score</dt><dd>{{ "%.0f" | format(scan.score * 100) }}%</dd>{% endif %}
+  {%- if scan.coverage_total %}<dt>Coverage</dt><dd>{{ scan.coverage_determined }} of {{ scan.coverage_total }} checks could be decided</dd>{% endif %}
+  {%- if scan.failure_reason %}<dt>Why it failed</dt><dd>{{ scan.failure_reason }}</dd>{% endif %}
+</dl>
+{%- if waiting %}
+<p class="hint">{{ "Waiting for a scanner." if scan.status == "queued" else "Scanning: this takes up to 5 minutes." }} This page refreshes every 3 seconds.</p>
+{%- elif scan.status == "done" %}
+<p><a class="button" href="/scans/{{ scan.id }}/report">Open the report</a></p>
+{%- endif %}
+<p><a href="/scans">Back to my scans</a></p>
+</main>
+{% endblock %}
