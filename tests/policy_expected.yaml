@@ -1,0 +1,80 @@
+# Expected answers for the saved real policies (task 1.7), read by hand on 29 Nov 2026.
+#
+# The texts live in data/policies/P<n>.txt, which is git-ignored; the P-id -> site map is only
+# in the ignored data/policies/manifest.csv. No site names here: "[site]" stands for the site's
+# or company's name and "[email]" for an email address.
+#
+# expected: what a person reading the saved text answers (present / absent).
+# snippet:  at most 15 words from the text that show it is present, for the owner's spot-check.
+# tool:     set only where patterns mode disagrees with the expected answer (a known error).
+#           The real-policy test marks that case as an expected failure.
+# note:     why, where the answer is a judgement call.
+patterns_version: 0.1.0
+
+policies:
+  P1:
+    N2: {expected: present, snippet: "We may collect personal data (such as email address, delivery address, name, phone number, credit"}
+    N3: {expected: present, snippet: "We use your contact information to send you offers based on your previous orders"}
+    N4: {expected: present, snippet: "You have an option to withdraw your consent that you have already provided by writing"}
+    N5: {expected: present, snippet: "You may access, correct, and update your personal data directly through the functionalities provided on"}
+    N6: {expected: absent}
+    N8: {expected: present, snippet: "If you have a query, concern, or complaint in relation to collection or usage of"}
+    N9: {expected: absent, note: "Grievance Officer named with address and email; no response period stated."}
+    K1: {expected: present, snippet: "We do not knowingly solicit or collect personal data from children under the age of"}
+    R1: {expected: present, snippet: "We retain your personal data in accordance with applicable laws, for a period no longer"}
+    B1: {expected: absent}
+  P2:
+    N2: {expected: present, snippet: "Name DOB Gender Email ID Address Mobile Number", note: "A list, one item per line."}
+    N3: {expected: present, snippet: "We collect your personal information (and other information we collect from you) to:", note: "Followed by a list of purposes."}
+    N4: {expected: absent, note: "Only cookie preferences through a consent platform; no withdrawal of consent."}
+    N5: {expected: present, snippet: "You have the right to request that we correct any information you believe is inaccurate."}
+    N6: {expected: absent}
+    N8: {expected: present, snippet: "You can write to [email] if you require any clarifications regarding this policy."}
+    N9: {expected: absent, note: "Judgement call: rights requests are answered 'within 30 days', but no grievance route is named."}
+    K1: {expected: absent}
+    R1: {expected: absent}
+    B1: {expected: absent}
+  P3:
+    N2: {expected: present, snippet: "contact data (such as your email address and phone number);"}
+    N3: {expected: present, snippet: "You understand that [site] may use such information of yours or your patients, (a) for"}
+    N4: {expected: present, snippet: "You may withdraw your consent at any time by writing to [email]."}
+    N5: {expected: present, snippet: "you may correct, delete inaccuracies, or amend information by making the change on our member"}
+    N6: {expected: present, snippet: "If your grievance remains unresolved, you may file a complaint with the Data Protection Board"}
+    N8: {expected: present, snippet: "you may contact the Data Protection Officer and Grievance Officer appointed by [site]."}
+    N9: {expected: absent, note: "Grievance Officer named; response 'within the timeframe prescribed under applicable law', no period."}
+    K1: {expected: present, snippet: "Where the Services are used in relation to an individual below the age of 18"}
+    R1: {expected: present, snippet: "We will retain personal information for as long as your account with the Services is"}
+    B1: {expected: present, snippet: "[site] will take such steps, and make such intimations, as applicable law requires.", note: "Judgement call: users are not named as the ones told."}
+  P4:
+    N2: {expected: absent}
+    N3: {expected: absent}
+    N4: {expected: absent}
+    N5: {expected: absent}
+    N6: {expected: absent}
+    N8: {expected: absent, note: "An email is given, but for reporting copies of the site's material, not for data questions."}
+    N9: {expected: absent}
+    K1: {expected: absent}
+    R1: {expected: absent}
+    B1: {expected: absent}
+  P5:
+    N2: {expected: present, snippet: "We gather certain information about the User, such as Internet protocol (IP) addresses, domain name,"}
+    N3: {expected: absent, tool: present, note: "Judgement call: says users 'will be informed' of purposes later, and email is used 'for the purpose for which you have provided it'. No purpose is stated. Patterns mode takes the word 'purposes' as a statement of purpose."}
+    N4: {expected: absent}
+    N5: {expected: absent}
+    N6: {expected: absent}
+    N8: {expected: absent, note: "No contact of any kind on the page."}
+    N9: {expected: absent}
+    K1: {expected: absent}
+    R1: {expected: absent}
+    B1: {expected: absent}
+  P6:
+    N2: {expected: present, snippet: "may collect certain information automatically, including, but not limited to, the type of mobile device"}
+    N3: {expected: present, snippet: "We may use the Information to contact you from time to time, to provide you"}
+    N4: {expected: present, snippet: "also have an option to withdraw your consent given earlier to us to use such"}
+    N5: {expected: absent, note: "No access, correction or erasure rights are described."}
+    N6: {expected: absent}
+    N8: {expected: present, snippet: "Our Grievance Officer shall undertake all reasonable efforts to address your grievances at the earliest"}
+    N9: {expected: absent, note: "Grievance Officer named; 'at the earliest possible opportunity', no period."}
+    K1: {expected: present, snippet: "Any portion of the Information containing personal data relating to minors provided by you shall"}
+    R1: {expected: present, snippet: "Currently, we plan to retain user data while an account is active and for at"}
+    B1: {expected: absent, note: "'Security breaches' appear only as a risk; no promise to tell users."}

@@ -1,7 +1,7 @@
 import subprocess
 from pathlib import PurePosixPath
 
-FORBIDDEN_DIRS = ("evidence", "results/raw", "data/apks")
+FORBIDDEN_DIRS = ("evidence", "results/raw", "data/apks", "data/policies")
 
 
 def forbidden(paths):
@@ -27,6 +27,7 @@ def test_forbidden_flags_bad_paths():
         "evidence/a/b.json",
         "results/raw/x.json",
         "data/apks/app.apk",
+        "data/policies/P1.txt",
         ".env",
         ".env.local",
         "sub/app.apk",
