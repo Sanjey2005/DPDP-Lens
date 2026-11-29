@@ -5,17 +5,21 @@
 <section id="sample">
   <h2>Sample</h2>
   <p>A purposive sample of well-known Indian websites, picked by popularity within each sector from a public top-sites list. It is not a random sample of the Indian web: the figures describe these sites only. Large organisations are likely better prepared than small ones, which are absent.</p>
+  {%- if d.sample is none %}
+  <p>{{ hidden() }}: the study has fewer than {{ d.min_group }} finished sites.</p>
+  {%- else %}
   <table>
     <tbody>
       <tr><th scope="row">Sites in the sites list</th><td>{{ d.sample.listed }}</td></tr>
       <tr><th scope="row">Sites with a study scan</th><td>{{ d.sample.sites }}</td></tr>
-      <tr><th scope="row">Scanned to the end (in the figures)</th><td>{{ d.sites if d.shown else hidden() }}</td></tr>
-      <tr><th scope="row">Scanned but no scored check could be decided (for example robots.txt or the site refused us)</th><td>{{ d.no_score if d.shown else hidden() }}</td></tr>
+      <tr><th scope="row">Scanned to the end (in the figures)</th><td>{{ d.sites }}</td></tr>
+      <tr><th scope="row">Scanned but no scored check could be decided (for example robots.txt or the site refused us)</th><td>{{ d.no_score }}</td></tr>
       <tr><th scope="row">Failed</th><td>{{ d.sample.failed | sum(attribute=1) }}</td></tr>
       <tr><th scope="row">Not finished yet</th><td>{{ d.sample.unfinished }}</td></tr>
       <tr><th scope="row">Cancelled</th><td>{{ d.sample.cancelled }}</td></tr>
     </tbody>
   </table>
+  {%- endif %}
   <h3>Sites scanned per sector</h3>
   <table>
     <tbody>
@@ -27,7 +31,9 @@
 
 <section id="failures">
   <h2>Failures and their reasons</h2>
-  {%- if d.sample.failed %}
+  {%- if d.sample is none %}
+  <p>{{ hidden() }}.</p>
+  {%- elif d.sample.failed %}
   <table>
     <thead><tr><th scope="col">Reason</th><th scope="col">Sites</th></tr></thead>
     <tbody>

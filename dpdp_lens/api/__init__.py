@@ -276,35 +276,21 @@ def create_app(
 
     @app.get("/api/aggregates")
     def aggregates(request: Request, user: User):
-        """Verdict counts per check over finished study scans; never a private scan.
-
-        A check decided over fewer than MIN_GROUP scans is withheld and listed in
-        ``suppressed``; with fewer than MIN_GROUP study scans in all, nothing is shown.
-        """
-        with engine(request).connect() as c:
-            scans = c.execute(
-                text("SELECT count(DISTINCT scan_id) FROM study_verdicts")
-            ).scalar()
-            rows = c.execute(
-                text(
-                    "SELECT check_id, verdict, count(*) AS n,"
-                    " sum(count(*)) OVER (PARTITION BY check_id) AS scans"
-                    " FROM study_verdicts GROUP BY check_id, verdict"
-                    " ORDER BY check_id, verdict"
-                )
-            )
-            checks: dict[str, dict[str, int]] = {}
-            suppressed: set[str] = set()
-            for check_id, verdict, n, group in rows:
-                if group < dashboard.MIN_GROUP or scans < dashboard.MIN_GROUP:
-                    suppressed.add(check_id)
-                else:
-                    checks.setdefault(check_id, {})[verdict] = n
+        """Verdict counts per check over the study sites: the dashboard's own figures
+        (one finished study scan per site, never a private scan). A check decided on
+        fewer than MIN_GROUP sites is withheld and listed in ``suppressed``; a study of
+        fewer than MIN_GROUP sites shows nothing."""
+        data = dashboard.cached_build(request.app)
+        checks = {
+            c["id"]: {"pass": g["n"] - g["k"], "fail": g["k"],
+                      "not applicable": c["na"], "cannot determine": c["cd"]}
+            for c in data["checks"] if (g := c["gap"])
+        }  # fmt: skip
         return {
-            "study_scans": scans if scans >= dashboard.MIN_GROUP else None,
+            "study_sites": data["sites"],
             "min_group": dashboard.MIN_GROUP,
             "checks": checks,
-            "suppressed": sorted(suppressed),
+            "suppressed": sorted(c["id"] for c in data["checks"] if not c["gap"]),
         }
 
     return app

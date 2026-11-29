@@ -13,7 +13,7 @@ Files: `dpdp_lens/dashboard/__init__.py` (figures, pages, export, no-names check
 uv run dpdp export-static site/ [--sites data/sites.csv] [--eval results/eval/checks.json]
 ```
 
-writes `index.html`, `method.html` and `static/` into `site/`, ready for GitHub Pages (task 5.1). The database comes from `DPDP_DATABASE_URL`. The live pages on `dpdp serve` and the export use the same `build()` and the same templates. The export then searches every file it wrote for the sites list's domains and names. If it finds one it exits 1 and prints only counts, never the name.
+writes `index.html`, `method.html` and `static/` into `site/`, ready for GitHub Pages (task 5.1). The database comes from `DPDP_DATABASE_URL`. The live pages on `dpdp serve` and the export use the same `build()` and the same templates. The export then searches every file it wrote for the sites list's domains and names. If it finds one it exits 1 and prints only counts, never the name. With no sites list found it refuses to export at all ("no sites list, cannot run the no-names check"), since the check could not run. The live pages rebuild their figures at most once a minute (`cached_build`), so the public, unauthenticated pages cannot be used to load the database.
 
 ## Where the numbers come from
 
@@ -46,7 +46,11 @@ No figure is shown for a group of fewer than 5 sites (`MIN_GROUP`). A group is a
 - a check's decided sites, overall or within a sector (for example K2, which applies only to child-directed sites);
 - a median (fewer than 5 scored sites).
 
-Counts of the whole sample (sites in the list, failures by reason) and histogram bins are shown: a bin with one site says nothing about which site it is. **`GET /api/aggregates`** groups by check: a check decided over fewer than 5 study scans is withheld and listed in `suppressed`, and with fewer than 5 study scans in all, `study_scans` is `null` and `checks` is empty. The API counts scans, not sites.
+**Complementary suppression** (`hide_small`). Hiding a small group is not enough when the total is published: with sectors of 10, 10 and 3 sites, the 3 would be the total minus the two shown sectors. So whenever a breakdown would hide exactly one non-empty small group, the smallest shown group is hidden too. Then only the sum of two hidden groups can be worked out, never one of them. It applies to the sector breakdown (site count, median and every per-check cell of a sector go together) and, separately, to the sector cells of each check, because a check's decided sites differ from sector to sector. A hidden group with no sites at all gives nothing away and does not trigger it. A test with sectors of 10, 10 and 3 shows that subtraction on the pages and the export gives 13 (3 + 10), never 3.
+
+**Whole-study figures** (the histogram, the median, the per-check rates, the sample and failure counts on the method page) are shown only when the study has at least 5 finished sites. Histogram bins with small counts are kept (decided with the orchestrator): a bin with one site says nothing about which site it is.
+
+**`GET /api/aggregates`** returns the dashboard's own overall figures (`cached_build`): sites, not scans (5 scans of one site are one site), and only decided verdicts (pass, fail) count toward a check's group, so 2 fails, 1 pass and 20 "not applicable" is a group of 3 and is withheld. A withheld check is listed in `suppressed`. With fewer than 5 study sites, `study_sites` is `null` and `checks` is empty. The API has no sector breakdown.
 
 ## Precision and recall: the file task 4.1 writes
 
@@ -70,10 +74,12 @@ The dashboard reads `results/eval/checks.json` (`--eval`, else `DPDP_EVAL_RESULT
 
 `find_site_names(root, sites_csv)` searches every file under `root` (pages, CSS, scripts) for each row of the sites list:
 
-- the **domain** as itself, with `www.` or as any subdomain, but not inside a longer label (`x.in` is not found in `max.in` or `x.india`);
-- the **name** as whole words, ignoring case, spacing and HTML escapes (`Golf&nbsp;Times` matches "Golf Times").
+Both sides are normalised first: JSON `\uXXXX`, HTML and percent escapes are undone, spacing collapsed and case folded. Then:
 
-It returns (file, row number, "domain" or "name"), never the name itself, so it can run in a public CI log (T68). `tests/test_dashboard.py` runs it on the seeded export and on the live pages, using `tests/dashboard_sites.csv`, which has the same columns as `data/sites.csv`. A second test plants each form to prove the matcher finds it.
+- the **domain** matches as itself, with `www.`, as any subdomain or with a trailing dot, in its Unicode and its `xn--` form, but not inside a longer label (`x.in` is not found in `max.in` or `x.india`);
+- the **name** matches as whole words, with a space, a hyphen or nothing between them (`Golf&nbsp;Times`, `golf-times` and `GolfTimes` all match "Golf Times").
+
+It returns (file, row number, "domain" or "name"), never the name itself, so it can run in a public CI log (T68). `tests/test_dashboard.py` runs it on the seeded export and on the live pages, using `tests/dashboard_sites.csv`, which has the same columns as `data/sites.csv`. A second test plants each form (subdomain, `www.`, capitals, trailing dot, JSON and percent escapes, `xn--`, hyphenated and joined names) to prove the matcher finds it.
 
 **On the real data (tasks 4.6, 4.7, 5.1):**
 

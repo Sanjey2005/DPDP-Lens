@@ -152,14 +152,21 @@ def serve_command(args):
 
 
 def export_static_command(args) -> int:
+    import os
+
     from sqlalchemy import create_engine
 
     from dpdp_lens import db
-    from dpdp_lens.dashboard import export_static
+    from dpdp_lens.dashboard import NO_SITES, export_static
+    from dpdp_lens.site import SITES_CSV
 
+    sites = Path(args.sites or os.environ.get("DPDP_SITES_CSV") or SITES_CSV)
+    if not sites.is_file():
+        print(f"refused: {NO_SITES} (give --sites)", file=sys.stderr)
+        return 1
     engine = create_engine(db.database_url())
     try:
-        found = export_static(engine, Path(args.outdir), args.sites, args.eval)
+        found = export_static(engine, Path(args.outdir), sites, args.eval)
     finally:
         engine.dispose()
     if found:

@@ -16,7 +16,7 @@ Files: `dpdp_lens/api/__init__.py` (app and scan routes), `dpdp_lens/api/auth.py
 | `GET /api/scans/{id}/report` | the stored `report.json` | signed in, owner |
 | `GET /api/scans/{id}/evidence/{name}` | one evidence file of that scan | signed in, owner |
 | `DELETE /api/scans/{id}` | purge my scan; 409 while it is running (task 2.4; evidence files go with `dpdp purge`) | signed in, owner, token |
-| `GET /api/aggregates` | verdict counts per check over finished study scans | signed in |
+| `GET /api/aggregates` | verdict counts per check over the study sites (one finished study scan per site), as on the dashboard | signed in |
 
 Run it: `uv run alembic upgrade head`, then `uv run dpdp serve` (127.0.0.1:8000; database from `DPDP_DATABASE_URL`, evidence from `DPDP_EVIDENCE_ROOT`, default `evidence`), or `docker compose up -d db api` (run `touch data/deny-list.txt data/sites.csv` first: compose mounts only those files and will not create them; the `migrate` service applies the migrations first). The owner makes an invite with `uv run dpdp invite create`; it prints the code once.
 
@@ -24,7 +24,7 @@ Run it: `uv run alembic upgrade head`, then `uv run dpdp serve` (127.0.0.1:8000;
 
 - **Isolation in SQL.** Every scan, report and evidence query has `user_id = :me` in its `WHERE`. Someone else's scan is "not found" (404), the same answer as a scan that does not exist, so ids cannot be probed. Scan ids are random UUIDs as well.
 - **Evidence is shared by hash, so its row is never shown.** One file can belong to several users' scans (same sha256). `evidence.path` and `evidence.created_at` are never sent: they would show that someone else scanned the site. A file is served only through the owner-checked route. The resolved path must stay inside the evidence root (symlinks included). Only images, JSON and plain text keep their type; anything else, for example a saved HTML page, goes out as `application/octet-stream`. Every file is sent with `nosniff`, `Content-Disposition: attachment` and `Content-Security-Policy: sandbox`, so a scanned site's page can never run as our site.
-- **Aggregates read only the `study_verdicts` view** (finished study scans). A private scan cannot reach them. The test puts a check that exists only in a private scan into the database and shows it is absent. Hiding groups of fewer than 5 sites is task 3.4's job.
+- **Aggregates read only the `study_verdicts` view** (finished study scans). A private scan cannot reach them. The test puts a check that exists only in a private scan into the database and shows it is absent. They are the dashboard's own figures (`dashboard.cached_build`), so a check decided on fewer than 5 sites is withheld (`dashboard.md`).
 - **Daily limit**: `users.daily_scan_limit`, default 10, counted over the calendar day in Asia/Kolkata in SQL. The user row is locked (`FOR UPDATE`) while counting, so two parallel submissions cannot both take the last place.
 - **Passwords**: standard-library `hashlib.scrypt` (n=2^14, r=8, p=1, about 16 MB and 50 ms), a random 16-byte salt for each password, compared in constant time (`hmac.compare_digest`). Stored as `scrypt$n$r$p$salt$hash`, so the cost can be raised later. No new dependency was needed, so argon2 was not used.
 - **Invite codes and session tokens** are long random values (`secrets`), so a plain sha256 is enough to store them; only the hash is kept. An invite is used inside one transaction with a row lock, so it works once. It expires after 14 days.

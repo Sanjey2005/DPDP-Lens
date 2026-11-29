@@ -13,8 +13,10 @@ import os
 import re
 import shutil
 import statistics
+import threading
+import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pydantic import BaseModel, ConfigDict, Field
@@ -31,6 +33,8 @@ LEVEL = 0.95
 Z = statistics.NormalDist().inv_cdf(1 - (1 - LEVEL) / 2)  # 1.96 for 95%
 EVAL_FILE = Path("results/eval/checks.json")  # written by task 4.1 (`dpdp eval`)
 UNLISTED = "not in the sites list"
+CACHE_SECONDS = 60  # the live pages rebuild at most once a minute
+NO_SITES = "no sites list, cannot run the no-names check"
 PAGES = {"index.html": "index.html.j2", "method.html": "method.html.j2"}
 # Pages load only our own files: no inline script or style, no other origin.
 CSP = (
@@ -102,6 +106,20 @@ def rate(k: int, n: int) -> dict | None:
         return None
     lo, hi = wilson(k, n)
     return {"k": k, "n": n, "p": k / n, "lo": lo, "hi": hi}
+
+
+def hide_small(sizes: dict[str, int], forced=()) -> set[str]:
+    """The groups of one breakdown to hide: those under MIN_GROUP (and ``forced``). If
+    that hides exactly one non-empty small group, the published total minus the shown
+    groups would give it away, so the smallest shown group is hidden too
+    (complementary suppression)."""
+    hidden = {g for g, n in sizes.items() if n < MIN_GROUP} | set(forced)
+    nonempty = [g for g in hidden if sizes[g] > 0]
+    if len(nonempty) == 1 and sizes[nonempty[0]] < MIN_GROUP:
+        shown = sorted((n, g) for g, n in sizes.items() if g not in hidden)
+        if shown:
+            hidden.add(shown[0][1])
+    return hidden
 
 
 def median(values: list[float]) -> float | None:
@@ -218,19 +236,25 @@ def build(engine: Engine, sites_csv=None, eval_file=None) -> dict:
             for i, k in enumerate(bins)
         ]
 
+    names = sorted({*sector.values()} | {r["sector"] for r in sites})
+    members = {g: [sid for sid, sec in sector.items() if sec == g] for g in names}
+    hidden = hide_small({g: len(ids) for g, ids in members.items()})
+    # Per check, the sector cells are a breakdown of their own (decided sites differ).
+    cells = {}
+    for c in check_ids:
+        rows = {g: check_row(c, g) for g in names}
+        off = hide_small({g: r["decided"] for g, r in rows.items()}, forced=hidden)
+        cells[c] = {g: dict(r, gap=None) if g in off else r for g, r in rows.items()}
     sectors = []
-    for name in sorted({*sector.values()} | {r["sector"] for r in sites}):
-        ids = [sid for sid, sec in sector.items() if sec == name]
-        big = len(ids) >= MIN_GROUP
+    for g in names:
+        show = shown and g not in hidden
+        scores = [done[i].score for i in members[g] if done[i].score is not None]
         sectors.append(
             {
-                "name": name,
-                "sites": len(ids) if big else None,
-                # under MIN_GROUP sites means under MIN_GROUP scores: median() hides it
-                "median": median(
-                    [done[i].score for i in ids if done[i].score is not None]
-                ),
-                "checks": [check_row(c, name) for c in check_ids] if big else [],
+                "name": g,
+                "sites": len(members[g]) if show else None,
+                "median": median(scores) if show else None,
+                "checks": [cells[c][g] for c in check_ids] if show else [],
             }
         )
 
@@ -243,6 +267,14 @@ def build(engine: Engine, sites_csv=None, eval_file=None) -> dict:
     gaps = sorted(
         (c for c in checks if c["gap"]), key=lambda c: (-c["gap"]["p"], c["id"])
     )
+    # Whole-study figures need a study of MIN_GROUP sites (failures included).
+    sample = {
+        "sites": len(latest),
+        "failed": sorted(failures.items(), key=lambda kv: (-kv[1], kv[0])),
+        "unfinished": sum(s.status in ("queued", "running") for s in latest.values()),
+        "cancelled": sum(s.status == "cancelled" for s in latest.values()),
+        "listed": len(sites),
+    }
     return {
         "min_group": MIN_GROUP,
         "level": round(LEVEL * 100),
@@ -255,15 +287,7 @@ def build(engine: Engine, sites_csv=None, eval_file=None) -> dict:
         "gaps": gaps[:10],
         "contradictions": [c for c in checks if c["id"] in ("X1", "X2")],
         "sectors": sectors,
-        "sample": {
-            "sites": len(latest),
-            "failed": sorted(failures.items(), key=lambda kv: (-kv[1], kv[0])),
-            "unfinished": sum(
-                s.status in ("queued", "running") for s in latest.values()
-            ),
-            "cancelled": sum(s.status == "cancelled" for s in latest.values()),
-            "listed": len(sites),
-        },
+        "sample": sample if shown else None,
         "ruleset_versions": sorted({s.ruleset_version for s in done.values()} - {None}),
         "pipeline_versions": sorted(
             {s.pipeline_version for s in done.values()} - {None}
@@ -301,9 +325,11 @@ def render(name: str, data: dict) -> str:
     return _env.get_template(PAGES[name]).render(d=data, charts=charts(data), csp=CSP)
 
 
-def export_static(engine: Engine, out: Path, sites_csv=None, eval_file=None) -> list:
+def export_static(engine: Engine, out: Path, sites_csv: Path, eval_file=None) -> list:
     """Write the pages and their static files into ``out``; then search the result for
-    every listed site's domain and name. Returns the matches (empty when clean)."""
+    every domain and name in ``sites_csv``. Returns the matches (empty when clean)."""
+    if not Path(sites_csv).is_file():
+        raise FileNotFoundError(NO_SITES)
     out = Path(out)
     (out / "static").mkdir(parents=True, exist_ok=True)
     data = build(engine, sites_csv, eval_file)
@@ -311,48 +337,80 @@ def export_static(engine: Engine, out: Path, sites_csv=None, eval_file=None) -> 
         (out / name).write_text(render(name, data), encoding="utf-8")
     for f in STATIC.iterdir():
         shutil.copyfile(f, out / "static" / f.name)
-    path = Path(sites_csv or os.environ.get("DPDP_SITES_CSV") or SITES_CSV)
-    return find_site_names(out, path) if path.is_file() else []
+    return find_site_names(out, sites_csv)
 
 
 # --- the no-site-names check (SEC-NAMES-01) ---
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"\s+", " ", html.unescape(s)).casefold()
+    """Text as a reader would see it: JSON \\uXXXX, HTML and percent escapes undone,
+    spacing collapsed, case folded."""
+    s = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), s)
+    s = unquote(html.unescape(s))
+    return re.sub(r"\s+", " ", s).casefold()
+
+
+def _domain_forms(domain: str) -> set[str]:
+    """The domain without ``www.`` or a trailing dot, in both IDN forms."""
+    d = domain.strip().casefold().rstrip(".").removeprefix("www.")
+    forms = {d}
+    for convert in (lambda x: x.encode("idna").decode("ascii"),
+                    lambda x: x.encode("ascii").decode("idna")):  # fmt: skip
+        try:
+            forms.add(convert(d).casefold())
+        except UnicodeError:
+            pass
+    return {f for f in forms if f}
 
 
 def find_site_names(root: Path, sites_csv: Path) -> list[tuple[str, int, str]]:
     """(file, sites-list row number, "domain" or "name") for every match under ``root``.
 
-    A domain matches as itself, with ``www.`` or as any subdomain, but not inside a longer
-    label (``x.in`` is not found in ``max.in``). A name matches as whole words, ignoring
-    case, spacing and HTML escapes. The result never holds the name itself, so it can be
-    printed in a public CI log.
+    Both sides are normalised first (``_norm``). A domain matches as itself, with
+    ``www.``, as any subdomain or with a trailing dot, in Unicode or ``xn--`` form, but
+    not inside a longer label (``x.in`` is not found in ``max.in``). A name matches as
+    whole words, with spaces, hyphens or nothing between its words. The result never
+    holds the name itself, so it can be printed in a public CI log.
     """
     with Path(sites_csv).open(encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
     patterns = []
     for i, row in enumerate(rows, start=2):  # row 1 is the header
-        domain = row["domain"].strip().casefold().removeprefix("www.")
-        name = _norm(row.get("name") or "").strip()
-        if domain:
-            needle = rf"(?<![a-z0-9-]){re.escape(domain)}(?![a-z0-9-])"
-            patterns.append((i, "domain", re.compile(needle)))
-        if name:
-            patterns.append((i, "name", re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")))
+        for form in sorted(_domain_forms(row["domain"])):
+            rx = re.compile(rf"(?<![\w-]){re.escape(form)}(?![\w-])")
+            patterns.append((i, "domain", rx))
+        words = [w for w in re.split(r"[\s-]+", _norm(row.get("name") or "")) if w]
+        if words:
+            joined = r"[\s-]?".join(map(re.escape, words))
+            patterns.append((i, "name", re.compile(rf"(?<!\w){joined}(?!\w)")))
     found = []
     for f in sorted(p for p in Path(root).rglob("*") if p.is_file()):
         body = _norm(f.read_bytes().decode("utf-8", "ignore"))
         rel = f.relative_to(root).as_posix()
         found += [(rel, i, kind) for i, kind, rx in patterns if rx.search(body)]
-    return found
+    return sorted(set(found))
 
 
 # --- the live pages on the app ---
 
 
-def mount(app, sites_csv=None, eval_file=None) -> None:
+_lock = threading.Lock()
+
+
+def cached_build(app) -> dict:
+    """``build()`` at most once every CACHE_SECONDS per app, so the public pages cannot
+    be used to load the database. Sites list and precision file come from the
+    environment (DPDP_SITES_CSV, DPDP_EVAL_RESULTS) or their default paths."""
+    with _lock:
+        hit = getattr(app.state, "dashboard_cache", None)
+        if hit is None or time.monotonic() - hit[0] > CACHE_SECONDS:
+            hit = (time.monotonic(), build(app.state.engine))
+            app.state.dashboard_cache = hit
+    return hit[1]
+
+
+def mount(app) -> None:
     """GET /dashboard/, /dashboard/index.html, /dashboard/method.html and the static
     files. Public, like the static site: they show only what the export publishes."""
     from fastapi import Request
@@ -367,8 +425,7 @@ def mount(app, sites_csv=None, eval_file=None) -> None:
 
     def page(name: str):
         def handler(request: Request):
-            data = build(request.app.state.engine, sites_csv, eval_file)
-            return HTMLResponse(render(name, data), headers=headers)
+            return HTMLResponse(render(name, cached_build(request.app)), headers=headers)
 
         return handler
 
@@ -377,6 +434,4 @@ def mount(app, sites_csv=None, eval_file=None) -> None:
     app.add_api_route("/dashboard/", page("index.html"), response_class=HTMLResponse)
     for name in PAGES:
         app.add_api_route(f"/dashboard/{name}", page(name), response_class=HTMLResponse)
-    app.mount(
-        "/dashboard/static", StaticFiles(directory=STATIC), name="dashboard-static"
-    )
+    app.mount("/dashboard/static", StaticFiles(directory=STATIC), name="dashboard-static")

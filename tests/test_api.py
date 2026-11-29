@@ -154,9 +154,11 @@ def test_aggregates_contain_nothing_from_a_private_scan(app):
         sql(app, verdict, s=s, c="N1", v="pass")
     sql(app, verdict, s=study[0][0], c="N2", v="fail")  # one scan: under 5, withheld
     assert a.get("/api/aggregates").json() == {
-        "study_scans": 5,
+        "study_sites": 5,
         "min_group": 5,
-        "checks": {"N1": {"pass": 5}},
+        "checks": {
+            "N1": {"pass": 5, "fail": 0, "not applicable": 0, "cannot determine": 0}
+        },
         "suppressed": ["N2"],
     }
 

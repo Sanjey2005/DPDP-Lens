@@ -1,8 +1,9 @@
 """Task 3.4: dashboard, method page and static export.
 
 A throwaway database (``postgres_url``) is seeded with fake study scans of the sites in
-``tests/dashboard_sites.csv``: 6 ecommerce sites, 4 news sites (a group under the minimum
-of 5) and one finance site whose scan failed. Nothing here touches a real website.
+``tests/dashboard_sites.csv``: 6 ecommerce sites, 5 travel sites, 4 news sites (a group
+under the minimum of 5) and one finance site whose scan failed. Nothing here touches a
+real website.
 
 SEC-NAMES-01 on the real data (tasks 4.6, 4.7, 5.1):
     DPDP_NAMES_EXPORT=<export dir> DPDP_NAMES_SITES=data/sites.csv \\
@@ -42,6 +43,8 @@ NEWS = [
     ("juliet-post.test", 0.13, "fail"),
     ("kilo-gazette.test", 0.14, "pass"),
 ]
+TRAVEL = [(f"{h}.test", 0.5, "pass") for h in
+          ("mike-tours", "november-trips", "oscar-air", "papa-rail", "quebec-bus")]  # fmt: skip
 
 
 def sql(app, statement, **params):
@@ -85,7 +88,7 @@ def app(postgres_url, tmp_path, monkeypatch):
 def seeded(app):
     # bravo-cart had a failed attempt before its finished one: it counts once, as done.
     scan(app, "bravo-cart.test", status="failed", reason="time limit: bravo-cart.test")
-    for host, score, n1 in ECOMMERCE + NEWS:
+    for host, score, n1 in ECOMMERCE + NEWS + TRAVEL:
         s = scan(app, host, score=score)
         verdict(app, s, "N1", n1)
         verdict(app, s, "N2", "fail" if score < 0.5 else "pass", cls="B",
@@ -102,11 +105,24 @@ def seeded(app):
     return app
 
 
-def export(tmp_path, monkeypatch, postgres_url, *extra):
+def export(tmp_path, monkeypatch, postgres_url, *extra, sites=SITES):
     out = tmp_path / "site"
     monkeypatch.setenv("DPDP_DATABASE_URL", postgres_url)
-    assert main(["export-static", str(out), "--sites", str(SITES), *extra]) == 0
+    assert main(["export-static", str(out), "--sites", str(sites), *extra]) == 0
     return out
+
+
+def api(app):
+    """A signed-in API client."""
+    web = TestClient(app, base_url="https://testserver")
+    web.headers[CSRF_HEADER] = web.get("/api/session").json()["csrf_token"]
+    with app.state.engine.begin() as c:
+        code = create_invite(c)[0]
+    r = web.post("/api/sign-up", json={"invite_code": code, "email": "a@example.test",
+                                       "password": "x" * 12})  # fmt: skip
+    assert r.status_code == 201
+    web.headers[CSRF_HEADER] = r.json()["csrf_token"]
+    return web
 
 
 def section(page: str, sid: str) -> str:
@@ -138,11 +154,11 @@ def test_pages_render_from_seeded_study_scans(seeded):
     csp = index.headers["content-security-policy"]
     assert "script-src 'self'" in csp and "unsafe" not in csp
     page = index.text
-    # 10 finished sites; bravo-cart's failed attempt does not count twice.
-    assert "10 sites; median score" in page
-    # N1 fails on 5 of 10 sites (2 ecommerce, 3 news); the private scan's fail is absent.
-    lo, hi = wilson(5, 10)
-    assert f'50% <span class="ci">({lo:.0%}–{hi:.0%})</span>' in section(page, "checks")
+    # 15 finished sites; bravo-cart's failed attempt does not count twice.
+    assert "15 sites; median score 50%" in page
+    # N1 fails on 5 of 15 sites (2 ecommerce, 3 news); the private scan's fail is absent.
+    lo, hi = wilson(5, 15)
+    assert f'33% <span class="ci">({lo:.0%}–{hi:.0%})</span>' in section(page, "checks")
     assert "PRIVATEONLY" not in page
     assert "likely gap, check by hand" in page  # class B wording (section 7)
     assert "stated in the law" in page and "our reading" in page
@@ -156,6 +172,19 @@ def test_pages_render_from_seeded_study_scans(seeded):
     # One failed site, under its fixed reason, never the raw text.
     assert "refused by the collector (deny list or request forgery)" in m
     assert "time limit" not in section(m, "failures")
+    # The live pages are rebuilt at most once a minute: a new scan is not seen yet.
+    verdict(seeded, scan(seeded, "late.test", score=1.0), "N1", "fail")
+    assert web.get("/dashboard/").text == page
+
+
+def test_export_refuses_without_a_sites_list(app, tmp_path, monkeypatch, postgres_url,
+                                             capsys):  # fmt: skip
+    monkeypatch.delenv("DPDP_SITES_CSV")
+    monkeypatch.chdir(tmp_path)  # no data/sites.csv here
+    monkeypatch.setenv("DPDP_DATABASE_URL", postgres_url)
+    assert main(["export-static", "site"]) == 1
+    assert "no sites list, cannot run the no-names check" in capsys.readouterr().err
+    assert not (tmp_path / "site").exists()
 
 
 def test_export_writes_a_static_site_under_a_strict_csp(seeded, tmp_path, monkeypatch,
@@ -224,11 +253,23 @@ def test_the_name_matcher_finds_every_form(tmp_path):
     (tmp_path / "b.js").write_text('"https://m.bravo-cart.test"')
     (tmp_path / "c.html").write_text("<p>Golf&nbsp;\n  TIMES</p>")
     (tmp_path / "d.html").write_text(
-        "xalpha-bazaar.test, Golf Timesheet, lima-bank.tester"
+        "xalpha-bazaar.test, Golf Timesheet, xlima-bank.tester, Hotel Heraldry"
     )
+    (tmp_path / "e.json").write_text(r'{"x": "\u0063harlie-mart.test"}')  # JSON escape
+    (tmp_path / "f.html").write_text("https://delta%2Dshop.test/")  # percent-encoded
+    (tmp_path / "g.html").write_text("ECHO-STORE.TEST.")  # trailing dot, capitals
+    (tmp_path / "h.html").write_text("Juliet-Post")  # hyphen between the words
+    (tmp_path / "i.html").write_text("KiloGazette")  # no space between the words
+    puny = "bäckerei-shop.test".encode("idna").decode()  # listed in Unicode form
+    (tmp_path / "j.html").write_text(f"www.{puny}")
+    expected = [("a.html", 2, "domain"), ("b.js", 3, "domain"), ("c.html", 8, "name"),
+                ("e.json", 4, "domain"), ("f.html", 5, "domain"), ("g.html", 6, "domain"),
+                ("h.html", 10, "name"), ("i.html", 11, "name"), ("j.html", 18, "domain")]  # fmt: skip
     found = find_site_names(tmp_path, SITES)
-    assert found == [("a.html", 2, "domain"), ("b.js", 3, "domain"),
-                     ("c.html", 8, "name")]  # fmt: skip
+    assert set(expected) <= set(found)  # each form is found ...
+    # ... and nothing else: no other row, nothing in d.html. A domain such as
+    # alpha-bazaar.test also matches its name with a hyphen, which is fine.
+    assert {(f, r) for f, r, _ in found} == {(f, r) for f, r, _ in expected}
 
 
 # --- groups under 5 sites (SEC-NAMES-02) ---
@@ -246,6 +287,9 @@ def test_a_group_of_four_is_suppressed_in_pages_and_export(seeded, tmp_path, mon
         ).group(1)
         assert HIDDEN in row and "%" not in row
         assert "news" not in json.dumps(re.findall(r"data-chart='([^']*)'", page))
+        # travel (5) is hidden as well, or news would be 15 - 6 - 5 (complementary).
+        assert HIDDEN in section(page, "sector-travel")
+        assert "<table" in section(page, "sector-ecommerce")
     method = (out / "method.html").read_text()
     assert re.search(rf'<th scope="row">news</th><td><span class="suppressed">{HIDDEN}',
                      method)  # fmt: skip
@@ -260,16 +304,76 @@ def test_a_study_of_four_sites_shows_no_figure(
     page = (out / "index.html").read_text()
     assert "no figure is shown yet" in page and "data-chart" not in page
     assert "%" not in section(page, "checks").replace("% interval", "")
-    # The API groups too: 4 study scans, nothing shown.
-    web = TestClient(app, base_url="https://testserver")
-    web.headers[CSRF_HEADER] = web.get("/api/session").json()["csrf_token"]
-    with app.state.engine.begin() as c:
-        code = create_invite(c)[0]
-    assert web.post("/api/sign-up", json={"invite_code": code, "email": "a@example.test",
-                                          "password": "x" * 12}).status_code == 201  # fmt: skip
-    assert web.get("/api/aggregates").json() == {
-        "study_scans": None, "min_group": 5, "checks": {}, "suppressed": ["N1"]
+    # The API groups too: 4 study sites, nothing shown.
+    assert api(app).get("/api/aggregates").json() == {
+        "study_sites": None, "min_group": 5, "checks": {}, "suppressed": ["N1"]
     }  # fmt: skip
+
+
+def test_a_small_sector_cannot_be_worked_out_by_subtraction(app, tmp_path, monkeypatch,
+                                                            postgres_url):  # fmt: skip
+    """Sectors of 10, 10 and 3 sites: hiding only the 3 would leave it as the total
+    minus the two shown sectors, so one of the 10s is hidden too."""
+    sizes, fails = (
+        {"alpha": 10, "beta": 10, "gamma": 3},
+        {"alpha": 3, "beta": 5, "gamma": 2},
+    )
+    sites = tmp_path / "sites.csv"
+    rows = [
+        f"{g}{i}.test,Site {g} {i},{g},false,study"
+        for g in sizes
+        for i in range(sizes[g])
+    ]
+    sites.write_text(
+        "domain,name,sector,child_directed,split\n" + "\n".join(rows) + "\n"
+    )
+    monkeypatch.setenv("DPDP_SITES_CSV", str(sites))
+    for g, n in sizes.items():
+        for i in range(n):
+            s = scan(app, f"{g}{i}.test", score=i / 10)
+            verdict(app, s, "N1", "fail" if i < fails[g] else "pass")
+    out = export(tmp_path, monkeypatch, postgres_url, sites=sites)
+    live = TestClient(app, base_url="https://testserver").get("/dashboard/").text
+    for page in (
+        live,
+        (out / "index.html").read_text(),
+        (out / "method.html").read_text(),
+    ):
+        cells = re.findall(r'(?:#sector-|<th scope="row">)(\w+)(?:">\w+</a>)?</th>'
+                           r"<td>(\d+)</td>", page)  # fmt: skip
+        shown = {g: n for g, n in cells if g in sizes}
+        assert len(shown) == 1 and "gamma" not in shown  # 2 sectors hidden
+        assert 23 - int(*shown.values()) == 13  # what subtraction gives: 3 + 10, not 3
+    page = live
+    assert "23 sites;" in page
+    n1 = re.search(r'<tr id="check-N1">.*?(\d+) of (\d+)', page, re.DOTALL).groups()
+    assert n1 == ("10", "23")
+    (g,) = shown
+    cell = re.search(r"N1 .*?(\d+) of (\d+)", section(page, f"sector-{g}"), re.DOTALL)
+    assert int(n1[1]) - int(cell[2]) == 13  # again 3 + 10, never the 3 alone
+    # The API has no sector breakdown: it gives only the overall figures above.
+    assert api(app).get("/api/aggregates").json() == {
+        "study_sites": 23, "min_group": 5, "suppressed": [],
+        "checks": {"N1": {"pass": 13, "fail": 10, "not applicable": 0,
+                          "cannot determine": 0}},
+    }  # fmt: skip
+
+
+def test_the_api_counts_sites_not_scans(app):
+    for _ in range(5):  # five scans of one site are one site
+        verdict(app, scan(app, "www.one.test", score=0.5), "N1", "pass")
+    assert api(app).get("/api/aggregates").json()["study_sites"] is None
+
+
+def test_the_api_counts_decided_sites_only(app):
+    for i in range(23):  # X1: 2 fail, 1 pass, 20 not applicable: decided on 3 sites
+        s = scan(app, f"site{i}.test", score=0.5)
+        verdict(app, s, "N1", "pass")
+        verdict(
+            app, s, "X1", ["fail", "fail", "pass"][i] if i < 3 else "not applicable"
+        )
+    body = api(app).get("/api/aggregates").json()
+    assert body["suppressed"] == ["X1"] and list(body["checks"]) == ["N1"]
 
 
 def test_wilson_interval_matches_a_hand_worked_value():
