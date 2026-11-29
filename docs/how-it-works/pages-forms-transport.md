@@ -18,7 +18,7 @@ from dpdp_lens.pages import scan
 scan("https://example.in/", "evidence/scans/x", reserve=2)
 ```
 
-`dpdp collect` does not call it yet; task 1.10 joins the steps into `dpdp audit`. A caller that makes its own visits uses `read_pages(collector, home_visit, reserve=n)`.
+`dpdp collect` runs it between the consent visits, with 2 loads reserved (see `consent-flow.md`); task 1.10 adds `dpdp audit`. A caller that makes its own visits uses `read_pages(collector, home_visit, reserve=n)`.
 
 ## The page budget
 

@@ -14,7 +14,6 @@ import pytest
 from fakesites.server import COOKIE_SENTINEL, FakeWeb, load_sites, load_trackers
 from test_fakesites import ANSWERS, home
 
-from dpdp_lens.cli import main
 from dpdp_lens.collect import Collector, Limits, collect
 from dpdp_lens.engine import evaluate
 from dpdp_lens.facts import Facts
@@ -370,20 +369,7 @@ def test_sec_evid_03_no_cookie_value_in_any_output(scans):
 # --- CLI ---
 
 
-def test_cli_collect_writes_a_scan_folder(fake_web, tmp_path, capsys):
-    main(
-        [
-            "collect",
-            "http://http-only.test/",
-            "--out",
-            str(tmp_path),
-            "--proxy",
-            fake_web.proxy_url,
-        ]
-    )
-    assert "status: ok" in capsys.readouterr().out
-    assert runtime(tmp_path)["page_loads"] == 1
-    assert (tmp_path / "facts.json").is_file()
+# The CLI runs every collector now: tests/test_consent.py tests it.
 
 
 # --- security review follow-ups ---
