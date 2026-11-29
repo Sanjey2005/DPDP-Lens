@@ -22,7 +22,14 @@ ACTIONS = frozenset(
         "sign-out",  # actor: the session's user, if the session still existed
         "csrf-refused",  # missing or wrong anti-forgery token; detail.method, .route
         "scan-submitted",  # target: the new scan id
-        "scan-refused",  # detail.reason: bad-url, deny-list or daily-limit
+        # detail.reason: bad-url, bad-port, internal-name, private-address, no-address,
+        # deny-list or daily-limit; detail.address_type: loopback, private, ... if one was seen
+        "scan-refused",
+        # A request of a scan that was refused as request forgery (task 2.6). Actor: the
+        # scan's owner; target: the scan id; detail: reason, stage (collector or proxy;
+        # the API's own refusals are scan-refused), kind (navigation, redirect, websocket,
+        # subresource or robots) and address_type (when known).
+        "request-blocked",
         "not-found",  # not the user's scan, or no such scan or file; detail.route
         "report-viewed",  # target: the scan id
         "report-refused",  # the report is not ready yet; detail.reason: not-ready

@@ -185,7 +185,6 @@ def test_scan_url_basic_checks(app):
         "https://",
         "a.test",
         "http://[::1",
-        "http://[::1]/",  # not a plain host name; IP checks are task 2.6
         # Parsed differently by Python and Chromium, so refused outright.
         "http://example.com\\@other.org/",
         "http://exa%6dple.com/",
@@ -202,10 +201,10 @@ def test_scan_url_basic_checks(app):
 
 def test_the_canonical_url_and_host_are_stored_and_checked(app, tmp_path):
     a = sign_up(app, "a@example.test")
-    url = "https://user:pw@Shop.Example.TEST.:8443/x?q=1#frag"
+    url = "https://user:pw@Shop.Example.TEST.:443/x?q=1#frag"
     assert submit(a, url).status_code == 201
     assert sql(app, "SELECT s.target_url, j.site_host FROM scans s JOIN jobs j"
-               " ON j.scan_id = s.id") == [("https://shop.example.test:8443/x?q=1",
+               " ON j.scan_id = s.id") == [("https://shop.example.test/x?q=1",
                                             "example.test")]  # fmt: skip
     assert submit(a, "http://bücher.test").status_code == 201
     assert ("http://xn--bcher-kva.test/",) in sql(app, "SELECT target_url FROM scans")

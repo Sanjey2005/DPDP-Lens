@@ -169,6 +169,28 @@ def test_killed_worker_job_is_picked_up_again(dburl, tmp_path):
     assert scan_row(dburl, scan)["status"] == "done"
 
 
+def test_blocked_requests_reach_the_audit_log_even_when_the_scan_fails(dburl, tmp_path):
+    """Task 2.6: the collector's blocked.jsonl becomes request-blocked rows, actor the
+    scan's owner, target the scan; only known words, never a URL or a site name."""
+    [scan] = add_scans(dburl, ["https://rebind.example.test/"], max_attempts=1)
+    [owner] = sql(dburl, "SELECT user_id FROM scans WHERE id = :s", s=scan)
+    Worker(dburl, tmp_path, scan=worker_stubs.blocked_scan, **FAST).run_once()
+    assert scan_row(dburl, scan)["status"] == "failed"
+    rows = sql(
+        dburl,
+        "SELECT actor_user_id, target, detail FROM audit_log"
+        " WHERE action = 'request-blocked' AND target = :s ORDER BY id",
+        s=scan,
+    )
+    assert [r["detail"] for r in rows] == [
+        {"reason": "private-address", "stage": "collector", "kind": "redirect",
+         "address_type": "link-local"},
+        {"reason": "private-address", "stage": "proxy", "kind": "robots"},
+    ]  # fmt: skip
+    assert all(r["actor_user_id"] == owner["user_id"] for r in rows)
+    assert "example.test" not in str(rows) and "169.254" not in str(rows)
+
+
 def test_failed_attempt_is_retried_with_backoff_then_fails(dburl, tmp_path):
     [scan] = add_scans(dburl, ["https://broken.test/"], max_attempts=2)
     w = Worker(dburl, tmp_path, scan=worker_stubs.broken_scan,

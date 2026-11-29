@@ -1,6 +1,21 @@
 import pytest
 from fakesites.server import FakeWeb
 
+from dpdp_lens.collect import urlcheck
+
+# What names resolve to in tests: no test asks a real DNS server (rule 8.1). A name not
+# listed gets one public address, which nothing ever connects to.
+FAKE_DNS = {
+    "private.example.test": ["10.0.0.5"],
+    "two.example.test": ["100.0.0.1", "127.0.0.1"],
+}
+PUBLIC = ["100.0.0.1"]
+
+
+@pytest.fixture(autouse=True)
+def fake_dns(monkeypatch):
+    monkeypatch.setattr(urlcheck, "resolve", lambda host: FAKE_DNS.get(host, PUBLIC))
+
 
 @pytest.fixture
 def fake_web():

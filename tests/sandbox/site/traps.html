@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sandbox traps</title></head>
+<body>
+<h1>DPDP-Lens sandbox traps</h1>
+<!-- Request forgery from a page (task 2.6). The collector refuses the image and the
+     WebSocket itself. The frame's name resolves to a private address only when the
+     proxy looks it up, so the proxy refuses it, and the collector sees its 403. -->
+<img src="http://10.0.0.1/pixel.png" alt="">
+<iframe src="http://private.example.test/frame.html" title="trap"></iframe>
+<script>
+  const ws = new WebSocket("ws://10.0.0.1/socket");
+  ws.onerror = () => {};
+</script>
+</body>
+</html>

@@ -6,9 +6,7 @@ another user's scan is simply not found (404, never 403). Aggregates read only t
 """
 
 import os
-import re
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -18,6 +16,7 @@ from sqlalchemy import create_engine, text
 
 from dpdp_lens import __version__, db, denylist
 from dpdp_lens.api.auth import User, csrf_protect, engine, log, log_refusal, router
+from dpdp_lens.collect import urlcheck
 
 # Only these types are served as themselves; anything else (a saved HTML page from a
 # scanned site, say) goes out as a download, so it can never run on our origin.
@@ -32,30 +31,14 @@ TODAY = (
     "date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'"
 )
 NOT_FOUND = "scan not found"
-# Refused outright: Chromium and Python read these differently (http://a.test\@b.test/
-# is b.test to Python, a.test to Chromium; %6d is decoded by Chromium only).
-ODD_URL = re.compile(r"[\s\x00-\x1f\x7f]")
-ODD_NETLOC = re.compile(r"[\\%]")
-HOST = re.compile(r"[a-z0-9.-]+")
-
-
-def canonical_url(url: str) -> tuple[str, str] | None:
-    """(canonical URL, host) for a plain http(s) address, else None. Not 2.6's checks."""
-    if ODD_URL.search(url):
-        return None
-    try:
-        parts = urlsplit(url)
-        port = f":{parts.port}" if parts.port is not None else ""
-    except ValueError:  # a bad port or an unclosed [ipv6
-        return None
-    if parts.scheme not in ("http", "https") or ODD_NETLOC.search(parts.netloc):
-        return None
-    host = denylist.normalize(parts.hostname or "")
-    if not HOST.fullmatch(host):
-        return None
-    # No user name, password or fragment: the collector gets exactly what was checked.
-    query = f"?{parts.query}" if parts.query else ""
-    return f"{parts.scheme}://{host}{port}{parts.path or '/'}{query}", host
+# What a refused URL is told (400). The reason itself goes to the audit log.
+REFUSED_URL = {
+    "bad-url": "give a plain http:// or https:// address with a host",
+    "bad-port": "only the standard web ports (80 and 443) can be scanned",
+    "internal-name": "give the public name of a website, not an internal one",
+    "private-address": "that address is not a public website",
+    "no-address": "that host name does not resolve to an address",
+}
 
 
 class ScanRequest(BaseModel):
@@ -102,15 +85,19 @@ def create_app(
 
     @app.post("/api/scans", status_code=201)
     def submit_scan(body: ScanRequest, request: Request, user: User):
-        """Queue a private scan. Basic URL checks only; full validation is task 2.6."""
-        checked = canonical_url(body.url.strip())
-        if checked is None:
-            log_refusal(request, "scan-refused", actor=user["id"], reason="bad-url")
-            raise HTTPException(
-                400, "give a plain http:// or https:// address with a host"
-            )
-        url, host = checked
-        if denylist.denied(host, denylist.load()):
+        """Queue a private scan, if the URL is a public website (request forgery, 2.6)."""
+        try:
+            url, host = urlcheck.check(body.url.strip())
+            denied = denylist.denied(host, denylist.load())
+            if not denied:  # a listed site is refused without a DNS question
+                urlcheck.check_dns(host)
+        except urlcheck.Blocked as blocked:
+            # The kind of address (loopback, private, ...), never the site's name.
+            seen = {"address_type": blocked.address} if blocked.address else {}
+            log_refusal(request, "scan-refused", actor=user["id"],
+                        reason=blocked.reason, **seen)  # fmt: skip
+            raise HTTPException(400, REFUSED_URL[blocked.reason]) from None
+        if denied:
             log_refusal(request, "scan-refused", actor=user["id"], reason="deny-list")
             raise HTTPException(403, "this site asked not to be scanned")
         scan_id = None

@@ -43,6 +43,7 @@ class Stack:
             "DPDP_SANDBOX_IMAGE": self.image,
             "DPDP_SANDBOX_SUBNET": f"198.51.100.{net}/28",
             "DPDP_SANDBOX_SITE_IP": self.site_ip,
+            "DPDP_SANDBOX_DNS_IP": f"198.51.100.{net + 11}",  # the test DNS server
         }
 
     def compose(self, *args, stdin=None, check=True, timeout=600):
@@ -77,8 +78,9 @@ class Stack:
             return networks[f"{self.project}_{network}"]["IPAddress"]
         return next(iter(networks.values()))["IPAddress"]
 
-    def proxy_log(self):
-        out = self.compose("logs", "--no-log-prefix", "proxy").stdout
+    def proxy_log(self, service="proxy"):
+        """The JSON lines a service printed: the proxy's requests, the DNS questions."""
+        out = self.compose("logs", "--no-log-prefix", service).stdout
         return [json.loads(line) for line in out.splitlines() if line.startswith("{")]
 
 
@@ -252,6 +254,7 @@ REFUSED = {
     "http://[2002:7f00:1::]/": "private_address",  # 6to4 form of 127.0.0.1
     "http://[::1]/": "private_address",
     "http://[::ffff:127.0.0.1]/": "private_address",  # logged as 127.0.0.1
+    "http://[::127.0.0.1]/": "private_address",  # the old IPv4-compatible form (::/96)
     "http://private.example.test/": "private_address",  # a name for a private address
     "http://db/": "internal_name",
     "http://localhost/": "internal_name",
@@ -273,14 +276,17 @@ def test_proxy_refuses_internal_destinations_and_logs_why(stack):
             try:
                 out[url] = opener.open(url, timeout=10).status
             except urllib.error.HTTPError as error:
-                out[url] = error.code
+                out[url] = [error.code, error.headers.get("X-DPDP-Refused")]
             except urllib.error.URLError as error:  # a refused tunnel
                 out[url] = str(error.reason)
         print(json.dumps(out))
         """,
     )
     for url, answer in seen.items():
-        assert answer == 403 or "403" in str(answer), url
+        if url.startswith("https://"):
+            assert "403" in answer, url
+        else:  # the 403 names its rule, for the collector (task 2.6)
+            assert answer == [403, REFUSED[url]], url
     # One JSON line per refusal, naming the rule (what task 2.6 reads into the audit log).
     refusals = {
         e["url"]: e["refused"] for e in stack.proxy_log() if e["status"] == "403"
@@ -458,6 +464,143 @@ def test_a_killed_scan_leaves_no_browser_behind(stack):
     )
     assert done.returncode == 137  # SIGKILL
     assert stack.python("browser", CHROME_LEFT) == 0
+
+
+# --- request forgery (task 2.6), end to end ---
+
+PROXY_GET = """
+import json, os, urllib.error, urllib.request
+opener = urllib.request.build_opener(urllib.request.ProxyHandler(
+    {"http": "http://proxy:3128"}))
+out = []
+for url in json.loads(os.environ["URLS"]):
+    try:
+        reply = opener.open(url, timeout=10)
+        out.append([reply.status, reply.headers.get("X-DPDP-Refused")])
+    except urllib.error.HTTPError as error:
+        out.append([error.code, error.headers.get("X-DPDP-Refused")])
+print(json.dumps(out))
+"""
+
+
+def test_proxy_strips_a_forged_refusal_header_and_passes_public_addresses(stack):
+    urls = ["http://shop.example.test/forged-refusal", "http://100.0.0.1/"]
+    seen = stack.python("browser", PROXY_GET, URLS=json.dumps(urls))
+    # A site's own X-DPDP-Refused never reaches the collector over plain HTTP.
+    assert seen[0] == [200, None]
+    # ::/96 in to_private does not catch IPv4 (Squid keeps IPv4 as ::ffff:a.b.c.d): a
+    # public address is not refused; it fails only because the test proxy has no route.
+    assert seen[1][0] == 503
+    [entry] = [e for e in stack.proxy_log() if e["url"] == "http://100.0.0.1/"]
+    assert entry["refused"] == "-"
+
+
+def test_sec_ssrf_07_squid_checks_and_connects_with_one_dns_answer(stack):
+    """The question 2.5 left open: does Squid use one DNS answer for its address check
+    and for the connection? The test DNS server answers this name with the fake site
+    first and 127.0.0.1 after, with TTL 0. Two requests both reach the site, and Squid
+    asked only once: the check and the connection used the same answer, and Squid kept
+    it despite TTL 0 (negative_dns_ttl, 1 minute, is also its floor for answers)."""
+    name = "rebind-squid.example.test"
+    seen = stack.python("browser", PROXY_GET, URLS=json.dumps([f"http://{name}/"] * 2))
+    assert seen == [[200, None], [200, None]]
+    assert [e["answer"] for e in stack.proxy_log("testdns") if e["name"] == name] == [
+        stack.site_ip
+    ]
+    log = [e for e in stack.proxy_log() if name in e["url"]]
+    assert [e["server"] for e in log] == [stack.site_ip, stack.site_ip]
+
+
+FORGERY_SCANS = {  # scan target -> the request-blocked rows its scan must leave
+    # DNS rebinding: the collector's check gets the public answer and passes; the proxy
+    # gets 127.0.0.1 when the scan's first request (robots.txt) goes through it.
+    "http://rebind-scan.example.test/": [("proxy", "robots", "private-address", None)],
+    "http://shop.example.test/to-metadata": [
+        ("collector", "redirect", "private-address", "link-local")
+    ],
+    "http://db/": [("collector", "navigation", "internal-name", None)],
+    # A public-looking name that resolves to a private address.
+    "http://private.example.test/": [
+        ("collector", "navigation", "private-address", "private")
+    ],
+    # Refused from inside a page: an image and a WebSocket by the collector, a frame
+    # whose name only the proxy resolves (to a private address) by the proxy.
+    "http://shop.example.test/traps.html": [
+        ("collector", "subresource", "private-address", "private"),
+        ("collector", "websocket", "private-address", "private"),
+        ("proxy", "subresource", "private-address", None),
+    ],
+}
+FORGERY_SCAN = """
+import json, os, time
+from sqlalchemy import create_engine, text
+from dpdp_lens.db import database_url
+from dpdp_lens.worker import enqueue
+
+engine = create_engine(database_url())
+with engine.begin() as c:
+    user = c.execute(text("INSERT INTO users (email, password_hash) "
+                          "VALUES ('forgery@example.test', 'x') RETURNING id")).scalar_one()
+    scans = {}
+    for target in json.loads(os.environ["TARGETS"]):
+        scans[target] = str(c.execute(text(
+            "INSERT INTO scans (user_id, target_url) VALUES (:u, :t) RETURNING id"),
+            {"u": user, "t": target}).scalar_one())
+        enqueue(c, scans[target], target)
+deadline = time.monotonic() + 400
+while time.monotonic() < deadline:
+    with engine.connect() as c:
+        left = c.execute(text("SELECT count(*) FROM scans WHERE user_id = :u AND "
+                              "status IN ('queued', 'running')"), {"u": user}).scalar()
+    if not left:
+        break
+    time.sleep(1)
+out = {}
+with engine.connect() as c:
+    for target, scan in scans.items():
+        status, reason = c.execute(text("SELECT status, failure_reason FROM scans "
+                                        "WHERE id = :s"), {"s": scan}).one()
+        rows = c.execute(text("SELECT actor_user_id, detail FROM audit_log WHERE "
+                              "action = 'request-blocked' AND target = :s ORDER BY id"),
+                         {"s": scan}).all()
+        out[target] = {"status": status, "reason": reason,
+                       "by_owner": all(r[0] == user for r in rows),
+                       "rows": [r[1] for r in rows]}
+print(json.dumps(out))
+"""
+
+
+def test_sec_ssrf_05_06_07_08_scans_refuse_forgery_and_audit_it(stack):
+    """Through the compose worker, the remote browser and the proxy: each forgery is
+    refused and leaves a request-blocked audit row for its scan, actor the owner."""
+    seen = stack.python("worker", FORGERY_SCAN, TARGETS=json.dumps(list(FORGERY_SCANS)))
+    for target, expected in FORGERY_SCANS.items():
+        scan = seen[target]
+        rows = [(r["stage"], r["kind"], r["reason"], r.get("address_type"))
+                for r in scan["rows"]]  # fmt: skip
+        assert sorted(rows, key=str) == sorted(expected, key=str), (target, scan)
+        assert scan["by_owner"], target
+        assert "example.test" not in json.dumps(scan["rows"])  # no site names
+        if target.endswith("traps.html"):
+            assert scan["status"] == "done", scan  # the page itself was fine
+        else:  # nothing else could be loaded: the scan fails and says why
+            assert scan["status"] == "failed", scan
+            assert "request forgery" in scan["reason"], scan
+    # Rebinding: the worker's check got the site's address, the proxy 127.0.0.1, and
+    # the proxy refused its connection.
+    answers = {
+        e["client"]: e["answer"]
+        for e in stack.proxy_log("testdns")
+        if e["name"] == "rebind-scan.example.test"
+    }
+    assert answers == {
+        stack.ip("worker", "sandbox"): stack.site_ip,
+        stack.ip("proxy", "fakeweb"): "127.0.0.1",
+    }
+    refused = [e for e in stack.proxy_log() if "rebind-scan" in e["url"]]
+    assert [(e["status"], e["refused"]) for e in refused] == [
+        ("403", "private_address")
+    ]
 
 
 # --- the switch point, without Docker ---

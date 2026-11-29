@@ -30,6 +30,7 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from dpdp_lens import __version__, denylist
+from dpdp_lens.collect import urlcheck
 from dpdp_lens.collect.robots import Robots
 from dpdp_lens.facts import EvidenceRef, Facts
 from dpdp_lens.trackers import runtime_facts, site_of
@@ -88,6 +89,10 @@ CHALLENGE = re.compile(
     r"cf-chl|challenge-platform|captcha-delivery|px-captcha", re.IGNORECASE
 )
 RENDERABLE = ("text/html", "application/xhtml+xml", "text/plain")
+# Requests refused as request forgery (task 2.6), one JSON object per line, written as
+# they happen so a killed scan keeps them too. The worker turns each into an audit row.
+BLOCKED_FILE = "blocked.jsonl"
+MAX_BLOCKED = 100  # distinct records per scan; a page cannot flood the audit log
 
 
 def open_browser(playwright, proxy):
@@ -274,6 +279,7 @@ class Collector:
         self.watchdog = None
         self.reserved = 0  # page loads held back for a later step; only ever tightens
         self.blocks: dict = {}  # facts blocks other collectors add before finish()
+        self._blocked: set = set()  # request-forgery records already written
 
     # --- lifecycle ---
 
@@ -364,18 +370,33 @@ class Collector:
     def _fetch_robots(self, origin) -> dict:
         """RFC 9309: 4xx = no rules; 5xx or unreachable = everything disallowed."""
         url, cap = f"{origin}/robots.txt", 512_000  # RFC 9309 asks for at least 500 KiB
-        body = ""
+        body, hop = "", url
+        status, reason = None, "more than 5 redirects"
         try:
-            reply = self.api.get(url, max_redirects=5, timeout=10_000)
-            status, reason = reply.status, f"status {reply.status}"
-            if status < 300:
-                size = int(reply.headers.get("content-length") or 0)
-                # ponytail: Playwright buffers the whole reply before we see it; the
-                # content-length check spares our memory; the proxy caps plain-HTTP replies.
-                data = b"" if size > self.limits.max_file_bytes else reply.body()
-                body = data[:cap].decode("utf-8", "replace")
-            reply.dispose()
+            # RFC 9309: follow at least 5 redirects. Followed here, not by Playwright, so
+            # each hop passes the request-forgery check first (task 2.6).
+            for _ in range(6):
+                reply = self.api.get(hop, max_redirects=0, timeout=10_000)
+                location = reply.headers.get("location")
+                if 300 <= reply.status < 400 and location:
+                    reply.dispose()
+                    hop = urljoin(hop, location)
+                    if why := self.screen(hop, "robots"):
+                        self.forgery("robots", why)
+                    continue
+                headers = reply.headers
+                status, reason = reply.status, f"status {reply.status}"
+                if status < 300:
+                    size = int(headers.get("content-length") or 0)
+                    # ponytail: Playwright buffers the whole reply before we see it; the
+                    # content-length check spares our memory; the proxy caps plain HTTP.
+                    data = b"" if size > self.limits.max_file_bytes else reply.body()
+                    body = data[:cap].decode("utf-8", "replace")
+                reply.dispose()
+                self.proxy_refused(hop, headers, "robots")
+                break
         except PlaywrightError as error:
+            self.proxy_refused(hop, str(error), "robots")  # a refused tunnel
             status, reason = None, str(error).splitlines()[0]
         if status is not None and status < 500:
             rules = Robots(body)  # 4xx: no robots.txt, so nothing is disallowed
@@ -386,13 +407,66 @@ class Collector:
             self.robots_files[origin] = self.evidence.put(body.encode(), "txt")
         return {"status": status, "rules": rules}
 
-    def admit(self, url):
-        """Raise ``Refused`` or ``Stop`` unless a page load of ``url`` may happen now."""
+    # --- request forgery (task 2.6, docs/how-it-works/request-forgery.md) ---
+
+    def screen(self, url, kind, dns=True) -> str | None:
+        """None if ``url`` may be requested; else why not, recorded for the audit log.
+
+        Behind a proxy the name is resolved here only when ``DPDP_DNS_SERVER`` says where
+        (in compose the worker has no DNS of its own); a name that does not resolve here
+        is then left to the proxy, which resolves it itself and is the binding check.
+        """
+        schemes = ("ws", "wss") if kind == "websocket" else ("http", "https")
+        try:
+            _, host = urlcheck.check(url, schemes)
+            if dns and (self.proxy is None or os.environ.get("DPDP_DNS_SERVER")):
+                urlcheck.check_dns(host, need_address=self.proxy is None)
+        except urlcheck.Blocked as blocked:
+            if kind == "subresource" and blocked.reason == "bad-url":
+                return None  # an odd sub-resource URL is the proxy's to judge
+            self.blocked(url, "collector", kind, blocked.reason, blocked.address)
+            return blocked.reason
+        return None
+
+    def blocked(self, url, stage, kind, reason, address_type=None):
+        """Record one refused request (stage: collector or proxy) in blocked.jsonl."""
+        record = {"stage": stage, "kind": kind, "reason": reason,
+                  "address_type": address_type,
+                  "url": scrub_url(url, self.limits.max_url_chars)}  # fmt: skip
+        key = tuple(record.values())
+        if key in self._blocked or len(self._blocked) >= MAX_BLOCKED:
+            return
+        self._blocked.add(key)
+        with open(self.out / BLOCKED_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
+        self.log("request blocked", url, reason=f"{stage}: {kind} {reason}")
+
+    def forgery(self, kind, reason):
+        """Raise for a request refused as request forgery: ``Stop`` if no page has been
+        shown yet (the scan cannot start), else ``Refused`` (this load only)."""
+        detail = f"{kind} refused: {reason}"
+        if not self.rendered:
+            raise Stop("failed: request forgery", detail)
+        raise Refused(f"request forgery: {detail}")
+
+    def proxy_refused(self, url, headers, kind):
+        """Raise if this reply is the egress proxy refusing the request (recorded)."""
+        if self.proxy and (why := urlcheck.proxy_refusal(headers)):
+            self.blocked(url, "proxy", kind, why)
+            self.forgery(kind, why)
+
+    def admit(self, url, kind="navigation"):
+        """Raise ``Refused`` or ``Stop`` unless a page load of ``url`` may happen now.
+
+        ``kind``: navigation, or redirect (a hop the visit follows), for the audit log.
+        """
         if self.stopped:
             raise Refused(f"scan already ended: {self.status}")
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https"):
             raise Refused("not an http(s) page")
+        if why := self.screen(url, kind):
+            self.forgery(kind, why)
         if denylist.denied(parts.hostname, self.deny):
             raise Stop("denied", "the domain asked not to be scanned")
         if self.remaining() <= 0:
@@ -503,9 +577,12 @@ class Visit:
         )
         self.context.add_init_script(NO_SPECULATION)
         self.context.route("**/*", self._gate)
+        self.context.route_web_socket(lambda url: True, self._websocket)
+        self._kind = "navigation"  # or "redirect" while goto follows a hop
         self.page = self.context.new_page()
         self.context.on("page", self._popup)
         self.page.on("request", self._request)
+        self.page.on("response", self._response)
         self.page.on("dialog", self._dialog)
         self.page.on("crash", lambda _: self._crashed())
         self.crashed = False
@@ -518,7 +595,11 @@ class Visit:
             route.abort("blockedbyclient")  # we load only what a visitor is shown
             return
         if not request.is_navigation_request():
-            route.continue_()  # sub-resources are part of the page
+            # Sub-resources are part of the page; the address check only (no DNS).
+            if self.c.screen(request.url, "subresource", dns=False):
+                route.abort("blockedbyclient")
+            else:
+                route.continue_()
             return
         try:
             frame = request.frame
@@ -538,7 +619,13 @@ class Visit:
             route.abort("blockedbyclient")
             return
         try:
-            self.c.admit(request.url)
+            self.c.admit(request.url, self._kind)
+            try:
+                reply = route.fetch(max_redirects=0, timeout=self._timeout_ms())
+            except PlaywrightError as error:  # a refused tunnel shows up as an error
+                self.c.proxy_refused(request.url, str(error), self._kind)
+                raise
+            self.c.proxy_refused(request.url, reply.headers, self._kind)
         except Refused as refusal:
             self.c.log("refused", request.url, reason=str(refusal))
             route.abort("blockedbyclient")
@@ -547,8 +634,6 @@ class Visit:
             self.c.end(stop.status, stop.detail)
             route.abort("blockedbyclient")
             return
-        try:
-            reply = route.fetch(max_redirects=0, timeout=self._timeout_ms())
         except PlaywrightError as error:
             self.note(f"fetch failed: {str(error).splitlines()[0]}")
             route.abort("failed")
@@ -604,9 +689,24 @@ class Visit:
         elif self.frames >= self.c.limits.max_frames_per_visit:
             self.note(f"frames refused after {self.c.limits.max_frames_per_visit}")
             route.abort("blockedbyclient")
+        elif self.c.screen(request.url, "subresource", dns=False):
+            route.abort("blockedbyclient")
         else:
             self.frames += 1
             route.continue_()
+
+    def _websocket(self, ws):
+        """Every WebSocket of the page: checked like a page load, then connected (still
+        through the proxy). A refused one is closed before it opens."""
+        if self.c.stopped or self.c.screen(ws.url, "websocket"):
+            ws.close()
+        else:
+            ws.connect_to_server()
+
+    def _response(self, response):
+        """A sub-resource the proxy refused: its 403 carries the proxy's reason."""
+        if self.c.proxy and (why := urlcheck.proxy_refusal(response.headers)):
+            self.c.blocked(response.url, "proxy", "subresource", why)
 
     def _request(self, request):
         if len(self.requests) >= self.c.limits.max_requests_per_visit:
@@ -666,8 +766,9 @@ class Visit:
     def goto(self, url, follow=True) -> bool:
         """Load ``url`` through the gate, one counted hop per redirect. True if a page showed."""
         self._loaded = False
-        for _ in range(self.c.limits.max_redirects + 1):
+        for hop in range(self.c.limits.max_redirects + 1):
             self._redirect = None
+            self._kind = "redirect" if hop else "navigation"
             try:
                 self.page.goto(url, wait_until="load", timeout=self._timeout_ms())
             except PlaywrightError as error:
@@ -680,6 +781,7 @@ class Visit:
                 "failed: redirects",
                 f"more than {self.c.limits.max_redirects} redirects",
             )
+        self._kind = "navigation"  # what the page starts itself from now on
         if self.crashed or not self._loaded:
             if self.crashed:
                 self.close()

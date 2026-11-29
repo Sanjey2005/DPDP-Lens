@@ -37,6 +37,21 @@ log = logging.getLogger("dpdp_lens.worker")
 EVIDENCE_CAP = 50_000_000  # bytes per scan (owner's answer, docs/checkpoints.md)
 NOT_EVIDENCE = {"report.json", "report.html"}  # the report lives in scans.report
 ERROR_FILE = "worker-error.txt"  # the child's last words, read by the parent
+# The words a request-blocked audit row may carry, read from the collector's
+# blocked.jsonl; a record with any other value is not written.
+BLOCKED_WORDS = {
+    "reason": {"bad-url", "bad-port", "internal-name", "private-address", "no-address"},
+    "stage": {"collector", "proxy"},
+    "kind": {"navigation", "redirect", "websocket", "subresource", "robots"},
+    "address_type": {
+        None,
+        "loopback",
+        "link-local",
+        "multicast",
+        "unspecified",
+        "private",
+    },
+}
 # No database call may hang the worker: connecting gives up after 10 s, a statement
 # (lock waits included) after 30 s, and a dead connection is noticed by TCP keepalives.
 DB_LIMITS = {
@@ -374,7 +389,10 @@ class Worker:
     def process(self, job: Job):
         out = Path(tempfile.mkdtemp(prefix=f"scan-{job.id}-", dir=self.root))
         try:
-            self._execute(job, out)
+            try:
+                self._execute(job, out)
+            finally:  # before the scan's outcome is stored, so a reader sees both
+                self._audit_blocked(job, out)
             with self.engine.begin() as c:
                 if (
                     c.execute(LOCK_JOB, {"id": job.id, "worker": self.name}).first()
@@ -408,6 +426,41 @@ class Worker:
             self._fail(job, f"{type(error).__name__}: {error}", retry=True)
         finally:
             shutil.rmtree(out, ignore_errors=True)
+
+    def _audit_blocked(self, job, out: Path):
+        """One ``request-blocked`` audit row per request the scan refused as request
+        forgery (task 2.6), whatever the scan's outcome. Own small transaction."""
+        from dpdp_lens import audit_log
+        from dpdp_lens.collect.collector import BLOCKED_FILE, MAX_BLOCKED
+
+        path = out / BLOCKED_FILE
+        try:
+            lines = path.read_text("utf-8").splitlines()[:MAX_BLOCKED]
+        except FileNotFoundError:
+            return
+        rows = []
+        for line in lines:
+            # Only our own fixed words reach the log: never a URL or a site's name.
+            try:
+                record = json.loads(line)
+                detail = {k: record.get(k) for k in BLOCKED_WORDS}
+                if all(v in BLOCKED_WORDS[k] for k, v in detail.items()):
+                    rows.append({k: v for k, v in detail.items() if v})
+            except (ValueError, TypeError, AttributeError):
+                continue  # e.g. a line cut short when the scan was killed
+        try:
+            with self.engine.begin() as c:
+                owner = c.execute(
+                    text("SELECT user_id FROM scans WHERE id = :s"), {"s": job.scan_id}
+                ).scalar()
+                for detail in rows:
+                    audit_log.record(
+                        c, "request-blocked", actor=owner, target=job.scan_id, **detail
+                    )
+        except Exception:  # the job's own outcome is already settled
+            log.exception(
+                "worker %s: job %s: audit rows not written", self.name, job.id
+            )
 
     def _fail(self, job, reason, retry):
         log.warning("worker %s: job %s: %s", self.name, job.id, reason)
