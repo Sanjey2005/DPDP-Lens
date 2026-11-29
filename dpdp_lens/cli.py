@@ -80,7 +80,8 @@ def serve_command(args):
 
     from dpdp_lens.api import create_app
 
-    uvicorn.run(create_app(), host=args.host, port=args.port)
+    # No proxy headers: X-Forwarded-For must not fake the address the sign-in limits count.
+    uvicorn.run(create_app(), host=args.host, port=args.port, proxy_headers=False)
 
 
 def main(argv=None):

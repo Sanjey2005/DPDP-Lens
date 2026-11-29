@@ -6,6 +6,7 @@ another user's scan is simply not found (404, never 403). Aggregates read only t
 """
 
 import os
+import re
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -31,6 +32,30 @@ TODAY = (
     "date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'"
 )
 NOT_FOUND = "scan not found"
+# Refused outright: Chromium and Python read these differently (http://a.test\@b.test/
+# is b.test to Python, a.test to Chromium; %6d is decoded by Chromium only).
+ODD_URL = re.compile(r"[\s\x00-\x1f\x7f]")
+ODD_NETLOC = re.compile(r"[\\%]")
+HOST = re.compile(r"[a-z0-9.-]+")
+
+
+def canonical_url(url: str) -> tuple[str, str] | None:
+    """(canonical URL, host) for a plain http(s) address, else None. Not 2.6's checks."""
+    if ODD_URL.search(url):
+        return None
+    try:
+        parts = urlsplit(url)
+        port = f":{parts.port}" if parts.port is not None else ""
+    except ValueError:  # a bad port or an unclosed [ipv6
+        return None
+    if parts.scheme not in ("http", "https") or ODD_NETLOC.search(parts.netloc):
+        return None
+    host = denylist.normalize(parts.hostname or "")
+    if not HOST.fullmatch(host):
+        return None
+    # No user name, password or fragment: the collector gets exactly what was checked.
+    query = f"?{parts.query}" if parts.query else ""
+    return f"{parts.scheme}://{host}{port}{parts.path or '/'}{query}", host
 
 
 class ScanRequest(BaseModel):
@@ -69,14 +94,12 @@ def create_app(
     @app.post("/api/scans", status_code=201)
     def submit_scan(body: ScanRequest, request: Request, user: User):
         """Queue a private scan. Basic URL checks only; full validation is task 2.6."""
-        try:
-            parts = urlsplit(body.url.strip())
-            web = parts.scheme in ("http", "https")
-            host = denylist.normalize(parts.hostname or "") if web else ""
-        except ValueError:  # a malformed address, e.g. an unclosed [ipv6
-            host = ""
-        if not host:
-            raise HTTPException(400, "give an http:// or https:// address with a host")
+        checked = canonical_url(body.url.strip())
+        if checked is None:
+            raise HTTPException(
+                400, "give a plain http:// or https:// address with a host"
+            )
+        url, host = checked
         if denylist.denied(host, denylist.load()):
             raise HTTPException(403, "this site asked not to be scanned")
         scan_id = None
@@ -98,7 +121,7 @@ def create_app(
                         "INSERT INTO scans (user_id, kind, target_url)"
                         " VALUES (:u, 'private', :url) RETURNING id"
                     ),
-                    {"u": user["id"], "url": parts.geturl()},
+                    {"u": user["id"], "url": url},
                 ).scalar()
                 c.execute(
                     text("INSERT INTO jobs (scan_id, site_host) VALUES (:s, :h)"),

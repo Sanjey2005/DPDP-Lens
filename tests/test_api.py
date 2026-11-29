@@ -185,9 +185,32 @@ def test_scan_url_basic_checks(app):
         "https://",
         "a.test",
         "http://[::1",
+        "http://[::1]/",  # not a plain host name; IP checks are task 2.6
+        # Parsed differently by Python and Chromium, so refused outright.
+        "http://example.com\\@other.org/",
+        "http://exa%6dple.com/",
+        "http://example.com%2e/",
+        "http://exa mple.com/",
+        "http://example.com\t/",
+        "http://exam\x00ple.com/",
+        "http://under_score.test/",
+        "http://a.test:99999/",
     ):
         assert submit(a, bad).status_code == 400, bad
     assert sql(app, "SELECT count(*) FROM scans")[0][0] == 0
+
+
+def test_the_canonical_url_and_host_are_stored_and_checked(app, tmp_path):
+    a = sign_up(app, "a@example.test")
+    url = "https://user:pw@Shop.Example.TEST.:8443/x?q=1#frag"
+    assert submit(a, url).status_code == 201
+    assert sql(app, "SELECT s.target_url, j.site_host FROM scans s JOIN jobs j"
+               " ON j.scan_id = s.id") == [("https://shop.example.test:8443/x?q=1",
+                                            "shop.example.test")]  # fmt: skip
+    assert submit(a, "http://bücher.test").status_code == 201
+    assert ("http://xn--bcher-kva.test/",) in sql(app, "SELECT target_url FROM scans")
+    (tmp_path / "deny-list.txt").write_text("xn--bcher-kva.test\n")
+    assert submit(a, "http://WWW.Bücher.test./").status_code == 403
 
 
 # --- sign-in limits ---
@@ -259,9 +282,14 @@ def test_sign_up_needs_a_valid_single_use_invite(app):
     assert c.post("/api/sign-up", json=body).status_code == 201
     again = client(app).post("/api/sign-up", json={**body, "email": "bo@example.test"})
     assert again.status_code == 400  # used
-    taken = client(app).post("/api/sign-up", json={**body, "invite_code": invite(app),
+    taken_code = invite(app)
+    taken = client(app).post("/api/sign-up", json={**body, "invite_code": taken_code,
                                                    "email": "ana@EXAMPLE.test"})  # fmt: skip
     assert (taken.status_code, taken.json()) == (again.status_code, again.json())
+    # That code is now spent: one invite cannot be used to test e-mail after e-mail.
+    spent = client(app).post("/api/sign-up", json={**body, "invite_code": taken_code,
+                                                   "email": "new@example.test"})  # fmt: skip
+    assert spent.status_code == 400
     old = invite(app)
     sql(app, "UPDATE invite_codes SET created_at = now() - interval '15 days',"
         " expires_at = now() - interval '1 day' WHERE code_hash = :h",
@@ -340,6 +368,18 @@ def test_a_forged_request_is_refused(app):
     # Sign-in and sign-up need the pre-session token too (no forged sign-in).
     fresh = TestClient(app, base_url="https://testserver")
     assert sign_in(fresh, "a@example.test").status_code == 403
+
+
+def test_with_a_session_only_the_session_token_counts(app):
+    a = sign_up(app, "a@example.test")
+    pre = TestClient(app, base_url="https://testserver")
+    pre_token = pre.get("/api/session").json()["csrf_token"]
+    both = TestClient(app, base_url="https://testserver", cookies={
+        SESSION_COOKIE: a.cookies[SESSION_COOKIE], PRE_COOKIE: pre.cookies[PRE_COOKIE]})  # fmt: skip
+    assert both.post("/api/scans", json={"url": "https://a.test/"},
+                     headers={CSRF_HEADER: pre_token}).status_code == 403  # fmt: skip
+    assert both.post("/api/scans", json={"url": "https://a.test/"},
+                     headers={CSRF_HEADER: a.headers[CSRF_HEADER]}).status_code == 201  # fmt: skip
 
 
 # --- deny list ---

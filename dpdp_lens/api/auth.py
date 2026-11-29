@@ -141,9 +141,12 @@ async def csrf_protect(request: Request) -> None:
         ("application/x-www-form-urlencoded", "multipart/form-data")
     ):
         given = (await request.form()).get(CSRF_FIELD)
-    seeds = [request.cookies.get(k) for k in (SESSION_COOKIE, PRE_COOKIE)]
-    if not isinstance(given, str) or not any(
-        s and hmac.compare_digest(given.encode(), csrf_for(s).encode()) for s in seeds
+    # With a session cookie, only the session's token counts, never the pre-session one.
+    seed = request.cookies.get(SESSION_COOKIE) or request.cookies.get(PRE_COOKIE)
+    if not (
+        seed
+        and isinstance(given, str)
+        and hmac.compare_digest(given.encode(), csrf_for(seed).encode())
     ):
         raise HTTPException(403, "missing or wrong anti-forgery token")
 
@@ -256,6 +259,13 @@ def sign_up(body: SignUp, request: Request, response: Response):
                 {"u": user, "i": invite},
             )
             csrf = start_session(c, user, response)
+        elif (
+            invite
+        ):  # e-mail taken: the code is spent anyway, so it cannot probe e-mails
+            c.execute(
+                text("UPDATE invite_codes SET used_at = now() WHERE id = :i"),
+                {"i": invite},
+            )
     if not user:  # one message for a bad code and a taken e-mail
         raise HTTPException(400, "sign-up refused: check the invite code and e-mail")
     return {"csrf_token": csrf}

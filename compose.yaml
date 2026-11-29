@@ -36,7 +36,14 @@ services:
       DPDP_DENY_LIST: /app/data/deny-list.txt
     volumes:
       - ./evidence:/app/evidence:ro
-      - ./data:/app/data:ro
+      # Only the deny list. It must exist first (touch data/deny-list.txt): with
+      # create_host_path false, compose stops instead of making a directory there.
+      - type: bind
+        source: ./data/deny-list.txt
+        target: /app/data/deny-list.txt
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       - "127.0.0.1:${DPDP_API_PORT:-8000}:8000"  # localhost only
     read_only: true
