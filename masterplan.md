@@ -373,13 +373,13 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [x] **3.1 Web app pages** · Claude (opus · high) · needs 2.3, 1.11
   Sign-in, submit a URL, scan progress, report page, my scans. Content from scanned sites is always escaped, and a content security policy is set.
   **Done when:** a full scan can be started and read in the browser, and the script-injection test still passes.
-- [ ] **3.2 Labelling page** · Claude (sonnet · high) · needs 3.1, 1.8
+- [x] **3.2 Labelling page** · Claude (sonnet · high) · needs 3.1, 1.8
   Two modes. Blind: shows the saved policy text and screenshots with no verdicts, for the test set. Assisted: shows the tool's verdict and evidence, and you mark it right or wrong, for the dev set. Saves labels to a CSV.
   **Done when:** one site can be labelled in each mode, and a test finds no verdict anywhere in blind mode.
-- [ ] **3.3 Re-scan and compare** · Claude (sonnet · high) · needs 3.1
+- [x] **3.3 Re-scan and compare** · Claude (sonnet · high) · needs 3.1
   Scan a site again and see what is fixed, still open, or new.
   **Done when:** a test with two versions of a fake site shows the right three lists.
-- [ ] **3.4 Analytics dashboard, method page, static export** · Claude (opus · high) · needs 2.3
+- [x] **3.4 Analytics dashboard, method page, static export** · Claude (opus · high) · needs 2.3
   Readiness distribution, rate per check beside its measured precision and recall, sector comparison with confidence intervals, most common gaps, policy-versus-practice contradictions. A method page: sample, failures, limits. `dpdp export-static` writes a site for GitHub Pages.
   **Done when:** it renders from seeded data, and a test finds no domain (including `www.` and subdomain forms) and no site name from `sites.csv` in the export. The same test runs again on the real export in 4.6, 4.7 and 5.1. No public figure is shown for a group of fewer than 5 sites; a test with a group of 4 shows it suppressed.
 - [x] **3.5 Retrieval, NLI check and entailment gate** · Claude (opus · high) · needs 1.7
