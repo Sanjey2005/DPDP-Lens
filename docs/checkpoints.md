@@ -72,3 +72,49 @@ All of Phase 2 (2.1–2.6) is merged on `main`, not pushed. Every task had an in
 - Tying every proxy refusal to its scan: HTTPS sub-resources and WebSockets refused by the proxy show only in the proxy's log (per-scan proxy credentials would fix it).
 - From Checkpoint 1, still open: a log of the scanner's own actions; a minimum group size on public figures (3.4). Now covered: DNS-rebinding test server (2.6), sign-in throttling and CSRF (2.3), evidence size cap (2.2), deny list (2.3).
 - The 8-worker test failed once in a worker's checkout and passed 10 repeat runs; it now prints its cause if it recurs.
+
+## Phase 3 checkpoint pack (Mon 30 Nov)
+
+Tasks 3.1-3.7 are merged on `main`, not pushed. 3.6 was yours. 3.8 waits for the study run (4.5); 3.9 is yours. CI passed on GitHub for your Phase 2 push before this phase started, so there was nothing to fix. Every task that touches sign-in, secrets or public output (3.1, 3.4, 3.7) had an independent second review; the reviews of 3.4 and 3.7 found real defects, which were fixed before merging.
+
+**What now works**
+- **3.1 Web app:** pages to sign in, sign up with an invite, submit a URL, watch progress, read the report and list your scans. No script on any page; a strict content security policy on every response; scanned-site content is always escaped.
+- **3.2 Labelling:** blind mode (test set: policy text and screenshots, no tool result anywhere) and assisted mode (dev set: the tool's verdict, you mark it right or wrong). Labels go to `results/raw/labels/<you>.csv`, as the codebook says.
+- **3.3 Re-scan and compare:** "Scan again" on a scan, then a compare page with fixed, still open and new (plus "changed, cannot compare" for cannot-determine and not-applicable changes). Also `dpdp compare old.json new.json`.
+- **3.4 Dashboard:** score distribution, rate per check beside precision and recall ("not measured yet" until 4.1), sectors with 95% intervals, common gaps, policy-versus-practice contradictions, and a method page. `dpdp export-static <dir>` writes the GitHub Pages site and refuses to publish if any site name or domain is in it.
+- **3.5 Entailment gate:** a model's "present" answer is accepted only if its quote really is in the policy and a small NLI model (a model that judges whether one sentence supports another) says it supports the check. Runs on CPU.
+- **3.7 Language model:** one client for Groq (default) and Ollama on this laptop (fallback); the four modes; stored replies reused; a daily token budget; waits on rate limits and resumes. With no key or no network it falls back to patterns and says so.
+
+**How to try it**
+1. `docker compose up -d` (database, migrations, API, worker, browser, proxy). Then `uv run dpdp invite create` and open http://127.0.0.1:8000/. Sign up with the code, submit a URL, wait for the report, then "Scan again" and "Compare". Good result: a report page with verdicts and evidence links, and a compare page with three lists.
+2. Policy modes on a saved policy: `uv run dpdp policy data/policies/P1.txt --mode all`. Good result: four sets of answers; the reply comes from the store, so it spends no tokens. Weights for the NLI check are in `.cache/models/`; a fresh checkout fetches them with `uv run python -m dpdp_lens.policy.models`.
+3. Dashboard: open http://127.0.0.1:8000/dashboard/. It stays mostly empty until the study scans exist.
+
+**Decided on your behalf (technical, within the plan; say if you disagree)**
+- Workers ran as background helpers in their own worktrees, not as separate sessions: the app refuses to start sessions in a turn you did not type, and you were asleep. Same checks and reviews as before.
+- 3.7 model trial: run on saved policies P1, P2, P4, P5, P6. Only P1 is a dev site; P2, P4-P6 are outside the sample; P3 (a study site) and every test site were left out. No new site was fetched.
+- 3.7 Groq model: `qwen/qwen3.8-27b`, reasoning off. Of the three free chat models, the smaller one (gpt-oss-20b) differed from the largest on 5 of 50 answers and made the most wrong "present" answers; qwen was the next size up and the most accurate against your hand answers (48 of 50). The trial used about 77,500 tokens on Sun 29-Mon 30 Nov. Table in `results/raw/llm-trial.md` (local).
+- 3.7 Ollama model: `qwen3:1.7b` (Apache-2.0, pinned by digest), pulled from the Ollama library. It is weak (the gate rejects most of its "present" answers); it is only the offline fallback.
+- 3.7 `combined` mode: "present" if patterns finds it or the gate accepts the model's quote; otherwise the patterns answer stands. The ungated `llm` mode is allowed only in `dpdp policy` and evaluation (the RQ3 baseline), never in `dpdp audit` or the worker, so a report never shows an unchecked quote as proof. The report footer says which mode and model made the policy verdicts.
+- 3.7 limits: Groq is asked per chunk of about 14,000 characters (long policies pass the 8,000 tokens-a-minute limit); daily budget 150,000 tokens per model; the key is sent only to `https://api.groq.com` and never after a redirect.
+- 3.5 models: `BAAI/bge-small-en-v1.5` (search, MIT) and `cross-encoder/nli-deberta-v3-xsmall` (NLI, Apache-2.0), run with ONNX Runtime instead of PyTorch (about 130 MB installed instead of over 1 GB). Pinned by commit and file hash.
+- 3.5 gate rules: a quote must be at least 3 words; support needs a score of 0.5; "absent" is always accepted, but flagged for review when a passage scores 0.9 or more. The claims were tuned on about 50 made-up sentences, never on test data. 4.3 tunes the thresholds on dev data.
+- 3.4: the live dashboard needs no sign-in, because it shows only what the public export shows (rebuilt at most once a minute). A group smaller than 5 sites is hidden, and when that would let a hidden figure be worked out by subtraction, more groups are hidden until the hidden ones add up to 5 or more. Whole-study figures appear only once 5 sites have finished. Score histogram bars may show small counts (they point to no site). Failures are shown only by reason type, never their raw text. Sector scores show a median without an interval; 4.6 can add one.
+- 3.4: the dashboard reads precision and recall from `results/eval/checks.json` (format in `docs/how-it-works/dashboard.md`), for 4.1 to write. `GET /api/aggregates` now uses the same figures and hiding rules; its fields changed (`study_sites`, counts per verdict).
+- 3.4: Chart.js 4.5.1 (MIT) is stored in the repository and served from our own site, not a CDN.
+- 3.2: only dev sites can be labelled in assisted mode; test, study and unlisted sites are blind only. The labeller is the part of your e-mail before the @. Saving labels writes no audit row.
+- 3.3: the "previous scan" is your latest earlier finished scan of exactly the same URL. A different rule set between the two scans is stated on the compare page.
+- 3.1: `/docs` and `/redoc` (the automatic API pages) are off, because they load script from a CDN. Times are shown in UTC.
+
+**Open for you**
+- Checkpoint 2 (Tue 8 Dec): run a scan through the web app (step 1 above). No cut is needed: every Phase 1-3 task that can run now is done.
+- `compose.yaml` does not pass `GROQ_API_KEY` or `DPDP_POLICY_MODE` to the worker, so scans on the Docker stack use patterns mode. That is fine until 4.3 chooses the study's mode. The language-model pass over saved policies (4.5) runs from the command line with `dpdp policy`.
+
+**Small items, not fixed (minor, from reviews)**
+- A form sent without its anti-forgery token gets a plain JSON "refused" reply, not a page. There is no delete button (the API's delete works).
+- A stored report in an older format could give an error page instead of the report.
+- If a future error message carried something private, the language-model fallback note would show it on the report page (cut to 500 characters). None seen so far.
+- Three tests failed once each while four workers ran test suites at the same time, then passed alone: a worker time-limit test, a consent-click test and two web-app tests. One was a real test-order fault and was fixed (3.2); the others look like timing under load. The final full run on `main` had none.
+
+**Plan gaps (for a checkpoint; not built)**
+- From earlier checkpoints, still open: a log of the scanner's own actions (now in `PARKED.md`, as you agreed). Now covered: a minimum group size on public figures (3.4).

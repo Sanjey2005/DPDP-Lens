@@ -11,17 +11,17 @@ Owners used below: **You** (Sanjey), **Team** (the other three members), **Claud
 
 ## Where things stand
 
-Updated Mon 30 Nov 2026 by the Phase 2 orchestrator. The orchestrator chat keeps this block current (see `ORCHESTRATOR.md`).
+Updated Mon 30 Nov 2026 by the Phase 3 orchestrator. The orchestrator chat keeps this block current (see `ORCHESTRATOR.md`).
 
-- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), all of Phase 1 (1.1–1.11) and all of Phase 2 (2.1–2.6). 1,265 tests pass locally (about 10 minutes, including the sandbox tests, which need Docker); ruff clean. CI has not run on GitHub yet.
-- **What works:** `uv run dpdp audit <url> --proxy http://127.0.0.1:3128` (after `docker compose up -d proxy`) scans a site within the responsible-scanning limits and writes `report.json` and `report.html`. The platform runs with `docker compose up`: Postgres, migrations, an API with invite sign-up, throttled sign-in, CSRF tokens, owner-only scans, a daily limit of 10 and a deny list; workers (`--scale worker=N`) on a safe job queue; the browser in its own locked-down container whose only way out is a Squid egress proxy refusing private and internal addresses, redirects, WebSockets and DNS rebinding included; an append-only audit log of every action and refusal. Notes in `docs/how-it-works/` (database, queue, api, audit-log, sandbox, request-forgery).
-- **Phase 2 checkpoint pack** (decisions made on your behalf, open items, plan gaps): `docs/checkpoints.md`, section "Phase 2 checkpoint pack".
+- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), all of Phase 1 and Phase 2, and Phase 3 tasks 3.1-3.7 (3.6 done by you). 1,377 tests pass locally (about 9 minutes; the sandbox and database tests need Docker); ruff clean. CI passed on GitHub for the Phase 2 push (Sun 29 Nov).
+- **What works:** everything from Phase 2, plus: web pages on `uv run dpdp serve` (sign-in, invite sign-up, submit a URL, progress, report, my scans, scan again and compare, labelling in blind and assisted mode); a public study dashboard and method page at `/dashboard/` and `dpdp export-static <dir>` for GitHub Pages (no site names, no group under 5 sites); policy checks in four modes (`patterns`, `llm`, `llm+entail`, `combined`) with Groq `qwen/qwen3.8-27b` pinned, Ollama `qwen3:1.7b` as offline fallback, an entailment gate on CPU, stored replies and a daily token budget. Notes in `docs/how-it-works/` (web-app, dashboard, labelling, rescan-compare, entailment-gate, llm-modes).
+- **Phase 3 checkpoint pack** (decisions made on your behalf, open items, plan gaps): `docs/checkpoints.md`, section "Phase 3 checkpoint pack".
 - **Checkpoint 1 (Thu 3 Dec) is ready.** Items, decisions and plan gaps are in `docs/checkpoints.md`.
 - **Built and merged, unticked until your check at Checkpoint 1:** 0.7 site list, 1.2 answer table, 1.3 real-site evidence, 1.7 policy spot-check, 1.8 codebook test.
-- **Kept out of git (local only):** `data/sites.csv`, `data/sampling/`, `data/policies/`, `data/deny-list.txt`, `evidence/`, `.env`.
-- **Next:** Phase 3 (web app, model path, Android) from task 3.1, in a new orchestrator chat.
-- **Waiting on you:** 0.6; Checkpoint 1; `POSTGRES_PASSWORD` in your `.env`; a Groq key by Sun 6 Dec (3.6).
-- **Worker branches:** all merged (`task-2-*`, `worktree-agent-*`). Leftover branches and agent worktrees under `.claude/worktrees/` can be deleted once you have pushed.
+- **Kept out of git (local only):** `data/sites.csv`, `data/sampling/`, `data/policies/`, `data/deny-list.txt`, `evidence/`, `results/raw/` (labels, model replies, the model trial), `.cache/models/` (NLI and embedding weights; fetch with `uv run python -m dpdp_lens.policy.models`), `.env`.
+- **Next:** Checkpoint 2 (Tue 8 Dec, You). Phase 4 from 4.1 in a new orchestrator chat. 3.8 starts only once 4.5 is under way; 3.9 is yours.
+- **Waiting on you:** 0.6; Checkpoint 1; Checkpoint 2; 3.9 APKs by Mon 14 Dec.
+- **Worker branches:** all merged (`task-3-*`, `worktree-agent-*`). Leftover branches and agent worktrees under `.claude/worktrees/` can be deleted once you have pushed.
 
 ---
 
@@ -387,7 +387,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
   **Done when:** tests reject an invented quote, reject a real quote that does not support the claim, and cover "absent" cases.
 - [x] **3.6 Groq key** · You · due Sun 6 Dec (done: one key in `.env` as `GROQ_API_KEY`)
   Create a free Groq account and an API key, and put the key in `.env`. I cannot create accounts or handle keys for you. One key from one account: Groq's policy forbids getting past its limits by registering several accounts, so the tool does not rotate keys. One key is enough for this plan.
-- [ ] **3.7 Language model and the four modes** · Claude (opus · high) · needs 3.5, 3.6
+- [x] **3.7 Language model and the four modes** · Claude (opus · high) · needs 3.5, 3.6
   One client that talks to Groq by default and to local Ollama as fallback. The model answers present or absent with a verbatim quote. Modes: `patterns`, `llm`, `llm+entail`, `combined`. Replies are stored and reused. A daily token budget; the pass over saved policy text can stop and resume. The model is chosen from the free-plan models by a trial on 5 dev policies, then pinned. Pick the smallest model whose answers on those 5 policies match the best model's; a bigger model is used only if the trial shows it is needed.
   **Done when:** all four modes run on 5 dev policies; with no key or no network the tool falls back to patterns and says so; a test with a fake server shows it pausing at the rate limit and resuming; a stored reply is reused without a new call; the same run works against Ollama.
 - [ ] **3.8 Android static module** · Claude (sonnet · high) · needs 1.1 · starts only once 4.5 is under way
