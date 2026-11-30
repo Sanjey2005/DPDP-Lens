@@ -1,0 +1,10 @@
+# Secret scan settings (task 4.9, scripts/supply_chain.py): gitleaks' own rules, plus
+# exceptions that each say why the match is not a secret.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "sha256 pins of public model files (dpdp_lens/policy/models.py): hashes, not keys"
+condition = "AND"
+paths = ['''dpdp_lens/policy/models\.py$''']
+regexes = ['''^[0-9a-f]{64}$''']

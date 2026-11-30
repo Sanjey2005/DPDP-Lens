@@ -137,25 +137,117 @@ def invite_command(args):
     print(f"single use, expires {expires}. Only its hash is stored: copy it now.")
 
 
-def purge_command(args):
-    """Delete evidence rows no scan links any more, then their files inside the root."""
+# Old scans whose evidence `dpdp purge --older-than` may drop: not running, and not
+# locked by anyone (SKIP LOCKED: a worker or a delete holding the row is using it, and
+# waiting on it while holding the evidence lock could deadlock with a worker's store).
+OLD_SCANS = (
+    "SELECT id FROM scans WHERE coalesce(finished_at, created_at)"
+    " < now() - make_interval(days => :d) AND status <> 'running'"
+    " ORDER BY id FOR UPDATE SKIP LOCKED"
+)
+
+
+def _drop_old_links(c, days: int) -> int:
+    """Unlink the evidence of scans older than ``days``; returns how many scans had some.
+
+    The scan, its verdicts and score stay (the study needs them); its proof rows and
+    evidence links go, so the files become unlinked unless a newer scan shares them.
+    """
+    from sqlalchemy import text
+
+    ids = [r[0] for r in c.execute(text(OLD_SCANS), {"d": days})]
+    jobs = c.execute(
+        text(
+            "SELECT scan_id, status FROM jobs WHERE scan_id = ANY(:ids)"
+            " FOR UPDATE SKIP LOCKED"
+        ),
+        {"ids": ids},
+    ).all()
+    locked = {s for s, status in jobs if status != "running"}
+    has_job = {r[0] for r in c.execute(
+        text("SELECT scan_id FROM jobs WHERE scan_id = ANY(:ids)"), {"ids": ids}
+    )}  # fmt: skip
+    # A cancelled scan can still have a running job; a job someone holds is skipped.
+    keep = [s for s in ids if s not in has_job or s in locked]
+    c.execute(text("DELETE FROM verdict_evidence WHERE scan_id = ANY(:k)"), {"k": keep})
+    gone = c.execute(
+        text("DELETE FROM scan_evidence WHERE scan_id = ANY(:k) RETURNING scan_id"),
+        {"k": keep},
+    )
+    return len({r[0] for r in gone})
+
+
+# What a purge would delete, read only: no lock is taken, so it never holds up a
+# worker. The real purge decides again under its locks, so its numbers can differ.
+DRY_RUN = """
+WITH old AS (
+    SELECT s.id FROM scans s LEFT JOIN jobs j ON j.scan_id = s.id
+    WHERE coalesce(s.finished_at, s.created_at) < now() - make_interval(days => :d)
+      AND s.status <> 'running' AND j.status IS DISTINCT FROM 'running'
+)
+SELECT (SELECT count(DISTINCT scan_id) FROM scan_evidence
+        WHERE scan_id IN (SELECT id FROM old)) AS scans,
+       array(SELECT path FROM evidence e WHERE NOT EXISTS
+             (SELECT 1 FROM scan_evidence se WHERE se.sha256 = e.sha256
+              AND se.scan_id NOT IN (SELECT id FROM old))) AS paths
+"""
+
+
+def _files_inside(root: Path, paths) -> list[Path]:
+    """The files of these evidence paths, only inside the root; a symlink is itself the
+    file (removed, never followed)."""
+    files = []
+    for path in paths:
+        f = (root / path).parent.resolve() / Path(path).name
+        if f.is_relative_to(root) and (f.is_symlink() or f.is_file()):
+            files.append(f)
+    return files
+
+
+def purge_command(args) -> int:
+    """Delete evidence rows no scan links any more, then their files inside the root.
+
+    ``--older-than Nd`` first unlinks the evidence of scans older than N days.
+    ``--dry-run`` only counts, read only: no lock, no delete, no audit row.
+    Exit 1 if a file could not be deleted (its row is gone; a second audit row says so).
+    """
     import os
+    import re
 
     from sqlalchemy import create_engine, text
 
     from dpdp_lens import audit_log, db
 
+    days = None
+    if args.older_than is not None:
+        if not (m := re.fullmatch(r"([1-9][0-9]*)d", args.older_than)):
+            print("--older-than takes days, e.g. 90d", file=sys.stderr)
+            return 2
+        days = int(m[1])
     root = Path(
         args.evidence_root or os.environ.get("DPDP_EVIDENCE_ROOT") or "evidence"
     ).resolve()
+    old = f" (evidence of {{}} scans older than {days} days)" if days else ""
+    engine = create_engine(db.database_url())
+    if args.dry_run:
+        with engine.connect() as c, c.begin():
+            c.execute(text("SET TRANSACTION READ ONLY"))
+            scans, paths = c.execute(text(DRY_RUN), {"d": days}).one()
+        engine.dispose()
+        files = _files_inside(root, paths)
+        print(f"would purge {len(paths)} unlinked evidence rows and {len(files)} files"
+              + old.format(scans))  # fmt: skip
+        return 0
     lock = {"k": db.EVIDENCE_LOCK}
-    with create_engine(db.database_url()).connect() as c:
+    failed = []
+    with engine.connect() as c:
         # Exclusive for the whole purge: delete, commit and file removal. A worker storing
         # evidence holds the shared lock, so the two never interleave (queue.md).
         c.execute(text("SELECT pg_advisory_lock(:k)"), lock)
         c.commit()
         try:
             with c.begin():
+                scans = _drop_old_links(c, days) if days else 0
                 # A link added meanwhile makes this DELETE fail on the foreign key.
                 paths = c.execute(
                     text(
@@ -163,25 +255,64 @@ def purge_command(args):
                         " (SELECT 1 FROM scan_evidence se WHERE se.sha256 = e.sha256)"
                         " RETURNING path"
                     )
-                ).all()
-                files = []
-                for (path,) in paths:
-                    # The file itself (a symlink is removed, never followed), only
-                    # inside the root.
-                    f = (root / path).parent.resolve() / Path(path).name
-                    if f.is_relative_to(root) and (f.is_symlink() or f.is_file()):
-                        files.append(f)
+                ).scalars().all()
+                files = _files_inside(root, paths)
+                age = {"older_than_days": days, "scans": scans} if days else {}
                 audit_log.record(
-                    c, "purge", scope="evidence", rows=len(paths), files=len(files)
-                )
+                    c, "purge", scope="evidence", rows=len(paths), files=len(files),
+                    **age,
+                )  # fmt: skip
             # Files go only after the commit, so a failed purge never loses a file it
             # still needs.
             for f in files:
-                f.unlink(missing_ok=True)
+                try:
+                    f.unlink(missing_ok=True)
+                except OSError:
+                    failed.append(f.relative_to(root).as_posix())
+            if failed:  # the row above counted them; this one says which stayed
+                with c.begin():
+                    audit_log.record(c, "purge", scope="evidence", files_failed=failed)
         finally:
             c.execute(text("SELECT pg_advisory_unlock(:k)"), lock)
             c.commit()
-    print(f"purged {len(paths)} unlinked evidence rows and {len(files)} files")
+    engine.dispose()
+    print(f"purged {len(paths)} unlinked evidence rows and "
+          f"{len(files) - len(failed)} files" + old.format(scans))  # fmt: skip
+    for path in failed:  # an evidence path (a sha256 name), never its content
+        print(f"could not delete {path} (its row is gone: remove it by hand)",
+              file=sys.stderr)  # fmt: skip
+    return 1 if failed else 0
+
+
+def check_evidence_command(args) -> int:
+    """Exit 1 if stored evidence holds a cookie value or personal data (task 4.9)."""
+    import os
+
+    from dpdp_lens import evidence_check
+
+    root = Path(args.evidence_root or os.environ.get("DPDP_EVIDENCE_ROOT") or "evidence")
+    found, read, skipped = evidence_check.check_files(root)
+    print(f"files: {read} read, {skipped} not readable as text (images), under {root}")
+    if url := os.environ.get("DPDP_DATABASE_URL"):
+        from sqlalchemy import create_engine
+
+        engine = create_engine(url)
+        try:
+            with engine.connect() as c:
+                more, rows = evidence_check.check_database(c)
+        finally:
+            engine.dispose()
+        found += more
+        print(f"database: {rows} rows read")
+    else:
+        print("database: not checked (DPDP_DATABASE_URL is not set)")
+    for f in sorted(set(found), key=str):
+        print(f"found {f}")  # where and what kind, never the value
+    if found:
+        print(f"failing: {len(set(found))} places hold data that should not be stored")
+        return 1
+    print("no cookie values or personal data found where none should be")
+    return 0
 
 
 def serve_command(args):
@@ -332,6 +463,25 @@ def main(argv=None):
     purge.add_argument(
         "--evidence-root", help="default: DPDP_EVIDENCE_ROOT, else ./evidence"
     )
+    purge.add_argument(
+        "--older-than",
+        metavar="DAYS",
+        help="also drop the evidence of scans finished more than this long ago, e.g. "
+        "90d (the scan, its verdicts and score stay; files a newer scan shares stay)",
+    )
+    purge.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="count what would go, then roll back: nothing deleted, no audit row",
+    )
+    check = commands.add_parser(
+        "check-evidence",
+        help="fail if stored evidence (files and database rows) holds cookie values "
+        "or personal data",
+    )
+    check.add_argument(
+        "--evidence-root", help="default: DPDP_EVIDENCE_ROOT, else ./evidence"
+    )
     serve = commands.add_parser(
         "serve", help="run the API (database: DPDP_DATABASE_URL)"
     )
@@ -380,7 +530,9 @@ def main(argv=None):
     elif args.command == "invite":
         invite_command(args)
     elif args.command == "purge":
-        purge_command(args)
+        return purge_command(args)
+    elif args.command == "check-evidence":
+        return check_evidence_command(args)
     elif args.command == "serve":
         serve_command(args)
     elif args.command == "eval":

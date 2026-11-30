@@ -357,3 +357,95 @@ def test_dpdp_purge_keeps_evidence_another_scan_still_links(
     assert outside.read_text() == "not evidence"
     purges = [r["detail"] for r in log(app, "purge")]
     assert purges == [{"scope": "scan"}, {"scope": "evidence", "rows": 2, "files": 2}]
+
+
+def _cite(app, scan, name):
+    """A verdict of ``scan`` citing its evidence file ``name`` as proof."""
+    sql(app, "INSERT INTO verdicts (scan_id, check_id, rule_version, ruleset_version,"
+        " check_class, basis, verdict, scored, weight) VALUES (:s, 'R1', 1, 'v1', 'A',"
+        " 'runtime', 'pass', true, 1)", s=scan)  # fmt: skip
+    sql(app, "INSERT INTO verdict_evidence (verdict_id, scan_id, position, name)"
+        " SELECT id, scan_id, 0, :n FROM verdicts WHERE scan_id = :s", s=scan, n=name)  # fmt: skip
+
+
+def test_purge_older_than_drops_old_evidence_but_never_shared_or_running(
+    app, postgres_url, monkeypatch, capsys
+):
+    """Task 4.9: --older-than unlinks old scans' evidence; the scans and verdicts stay."""
+    a = sign_up(app, "a@example.test")
+    old, new, running = (submit(a, f"https://{n}.test/").json()["id"]
+                         for n in ("old", "new", "running"))  # fmt: skip
+    shared, old_only, run_only = "4" * 64, "5" * 64, "6" * 64
+    add_evidence(app, old, shared, "shared.png", "shared.png")
+    add_evidence(app, new, shared, "shared.png", "shared.png")
+    add_evidence(app, old, old_only, "old.png", "old.png")
+    add_evidence(app, running, run_only, "run.png", "run.png")
+    _cite(app, old, "old.png")  # proof rows must not block the unlink
+    sql(app, "UPDATE scans SET status = 'done', finished_at = now() - interval '100 days'"
+        " WHERE id IN (:o, :r)", o=old, r=running)  # fmt: skip
+    sql(app, "UPDATE scans SET status = 'done', finished_at = now() WHERE id = :n", n=new)
+    sql(app, RUN_JOB + " WHERE scan_id = :r", r=running)  # cancelled-but-running job
+    sql(app, "UPDATE scans SET status = 'cancelled' WHERE id = :r", r=running)
+    monkeypatch.setenv("DPDP_DATABASE_URL", postgres_url)
+    root = app.state.evidence_root
+
+    assert main(["purge", "--evidence-root", str(root), "--older-than", "90d",
+                 "--dry-run"]) == 0  # fmt: skip
+    assert "would purge 1 unlinked evidence rows and 1 files" in capsys.readouterr().out
+    assert (root / "old.png").exists() and log(app, "purge") == []
+    assert sql(app, "SELECT count(*) FROM scan_evidence")[0][0] == 4
+
+    assert main(["purge", "--evidence-root", str(root), "--older-than", "90d"]) == 0
+    out = capsys.readouterr().out
+    assert "purged 1 unlinked evidence rows and 1 files" in out
+    assert "evidence of 1 scans older than 90 days" in out
+    assert not (root / "old.png").exists()
+    assert (root / "shared.png").exists() and (root / "run.png").exists()
+    links = {(str(s), n) for s, n in sql(app, "SELECT scan_id, name FROM scan_evidence")}
+    assert links == {(new, "shared.png"), (running, "run.png")}
+    assert sql(app, "SELECT count(*) FROM verdicts WHERE scan_id = :o", o=old)[0][0] == 1
+    assert sql(app, "SELECT count(*) FROM verdict_evidence")[0][0] == 0
+    assert sql(app, "SELECT count(*) FROM scans")[0][0] == 3
+    (row,) = log(app, "purge")
+    assert row["detail"] == {"scope": "evidence", "rows": 1, "files": 1,
+                             "older_than_days": 90, "scans": 1}  # fmt: skip
+
+
+def test_purge_older_than_skips_a_scan_someone_holds(app, postgres_url, monkeypatch):
+    a = sign_up(app, "a@example.test")
+    scan = submit(a).json()["id"]
+    add_evidence(app, scan, "7" * 64, "x.png", "x.png")
+    sql(app, "UPDATE scans SET status = 'done', finished_at = now() - interval '9 days'")
+    monkeypatch.setenv("DPDP_DATABASE_URL", postgres_url)
+    with app.state.engine.connect() as other:  # a worker or a delete holding the job
+        tx = other.begin()
+        other.execute(text("SELECT 1 FROM jobs FOR UPDATE"))
+        main(["purge", "--evidence-root", str(app.state.evidence_root),
+              "--older-than", "5d"])  # fmt: skip
+        tx.rollback()
+    assert sql(app, "SELECT count(*) FROM scan_evidence")[0][0] == 1
+    assert main(["purge", "--older-than", "5days"]) == 2  # days only, e.g. 5d
+
+
+def test_purge_counts_only_files_it_deleted(app, postgres_url, monkeypatch, capsys):
+    a = sign_up(app, "a@example.test")
+    scan = submit(a).json()["id"]
+    add_evidence(app, scan, "8" * 64, "x.png", "stuck/x.png")
+    add_evidence(app, scan, "9" * 64, "y.png", "y.png")
+    a.delete(f"/api/scans/{scan}")
+    monkeypatch.setenv("DPDP_DATABASE_URL", postgres_url)
+    root = app.state.evidence_root
+    assert main(["purge", "--evidence-root", str(root), "--dry-run"]) == 0
+    assert "would purge 2 unlinked evidence rows and 2 files" in capsys.readouterr().out
+    (root / "stuck").chmod(0o500)  # the file cannot be removed
+    try:
+        assert main(["purge", "--evidence-root", str(root)]) == 1
+    finally:
+        (root / "stuck").chmod(0o700)
+    out, err = capsys.readouterr()
+    assert "purged 2 unlinked evidence rows and 1 files" in out
+    assert "could not delete stuck/x.png" in err
+    assert [r["detail"] for r in log(app, "purge")][1:] == [
+        {"scope": "evidence", "rows": 2, "files": 2},
+        {"scope": "evidence", "files_failed": ["stuck/x.png"]},
+    ]

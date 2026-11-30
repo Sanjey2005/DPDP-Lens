@@ -9,3 +9,4 @@ One short note per module, named `<module>.md`: what it does, why it is built th
 - [rescan-compare.md](rescan-compare.md): scan again and compare two scans: fixed, still open, new (task 3.3).
 - `dashboard.md`: the study dashboard, method page and `dpdp export-static` (task 3.4).
 - [eval.md](eval.md): `dpdp eval`, precision, recall, coverage, agreement, RQ2 and RQ3 from labels and saved scans (task 4.1).
+- [supply-chain.md](supply-chain.md): `make checks`: dependency audit, secret scan, the stored-evidence check and the retention dry run; `dpdp purge --older-than` (task 4.9).

@@ -1,0 +1,4 @@
+# Known vulnerabilities in uv.lock accepted on purpose (task 4.9, scripts/supply_chain.py).
+# One per line: the id (GHSA-..., PYSEC-..., CVE-...), a space, then why it is accepted
+# and until when, in at least three words. A line without a reason fails the audit.
+# None accepted.
