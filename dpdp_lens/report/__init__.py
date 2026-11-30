@@ -22,11 +22,24 @@ IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")  # no .svg: it can carry scr
 QUOTE_LIMIT = 2000  # characters of a quoted span shown on the page
 # Evidence files are named by content hash (threat model T36), so a plain name is all we allow.
 _SAFE_PATH = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
+# Characters that reorder or hide text (bidi overrides and isolates, zero-width space,
+# direction marks, byte-order mark): a policy with "share with \u202eSRENTRAP ON\u202c"
+# would read "NO PARTNERS" to a reviewer. ZWJ/ZWNJ (U+200C/D) stay: Indic scripts need them.
+_HIDDEN = re.compile("[\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+
+
+def visible_controls(value):
+    """Jinja ``finalize``: every printed value shows those characters as [U+XXXX].
+    Our own Markup (the CSS) is left alone; it never holds site data."""
+    if isinstance(value, str) and not isinstance(value, Markup):
+        return _HIDDEN.sub(lambda m: f"[U+{ord(m.group()):04X}]", value)
+    return value
 
 _env = Environment(
     loader=FileSystemLoader(HERE),
     autoescape=True,  # every template, whatever its name
     undefined=StrictUndefined,
+    finalize=visible_controls,
 )
 
 
@@ -60,7 +73,7 @@ def _evidence(refs: list[EvidenceRef], find, link) -> list[dict]:
     for ref in refs:
         # Linked only when the file is in this scan: no broken or outside links.
         f = find(ref.file)
-        href = link(ref.file) if f else None
+        href = link(ref.file) if f else None  # link may say None: shown, not linked
         out.append(
             {
                 "ref": ref,
@@ -74,7 +87,13 @@ def _evidence(refs: list[EvidenceRef], find, link) -> list[dict]:
     return out
 
 
-def report_context(report: Report | dict, find, link=lambda path: path) -> dict:
+def file_link(path: str) -> str | None:
+    """The file report's link: the relative path, except a saved page (.html), which
+    opened from disk would run the scanned site's own script; it is named, not linked."""
+    return None if path.lower().endswith((".html", ".htm")) else path
+
+
+def report_context(report: Report | dict, find, link=file_link) -> dict:
     """What ``report_body.html.j2`` needs. ``find(path)`` gives the scan's evidence file
     for a report path, or None; ``link(path)`` is the URL a found file is linked at.
 

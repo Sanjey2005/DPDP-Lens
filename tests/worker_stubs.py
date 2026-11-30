@@ -48,6 +48,35 @@ def blocked_scan(url, out, options):
     raise RuntimeError("the fake scan broke")
 
 
+def proxy_log_scan(url, out, options):
+    """As the proxy would log while this scan ran (squid.conf, refused.jsonl): refusals
+    under this scan's proxy user and another's; plus the collector's own record of one."""
+    import os
+
+    me = options["proxy_user"]
+    other = "scan-" + "0" * 32
+    lines = [
+        {"user": me, "method": "CONNECT", "url": "inner.example.test:443",
+         "refused": "private_address"},
+        {"user": me, "method": "CONNECT", "url": "inner.example.test:443",
+         "refused": "private_address"},  # asked again: still one row
+        {"user": me, "method": "GET", "url": "http://rebind.example.test/robots.txt",
+         "refused": "private_address"},  # the collector saw this one: not twice
+        {"user": me, "method": "GET", "url": "http://img.example.test/a.png",
+         "refused": "internal_name"},
+        {"user": other, "method": "CONNECT", "url": "theirs.example.test:443",
+         "refused": "port"},  # another scan's
+        {"user": me, "method": "GET", "url": "http://ok.example.test/", "refused": "-"},
+        {"user": me, "method": "GET", "url": "http://x.example.test/", "refused": "client"},
+    ]  # fmt: skip
+    with open(os.environ["DPDP_PROXY_REFUSALS"], "a") as f:
+        f.write("".join(json.dumps(line) + "\n" for line in lines) + '{"user": "sc\n')
+    (out / "blocked.jsonl").write_text(json.dumps(
+        {"stage": "proxy", "kind": "robots", "reason": "private-address",
+         "address_type": None, "url": "http://rebind.example.test/robots.txt"}
+    ))  # fmt: skip
+
+
 def serve(url, root, name):
     """A worker process for the kill test: takes jobs and hangs on them."""
     from dpdp_lens.worker import Worker

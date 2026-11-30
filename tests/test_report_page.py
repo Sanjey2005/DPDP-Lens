@@ -4,7 +4,7 @@ from html.parser import HTMLParser
 
 import pytest
 
-from dpdp_lens.report import render_report, safe_evidence_path
+from dpdp_lens.report import render_report, safe_evidence_path, visible_controls
 
 # Every tag the template may emit. Anything else in the output means scanned data became markup.
 ALLOWED_TAGS = {
@@ -221,3 +221,28 @@ def test_sec_xss_02_scanned_urls_never_clickable(tmp_path):
     ev = [{"file": f} for f in HOSTILE_PATHS]
     page = Page(render(tmp_path, report([check("P1", "pass", evidence=ev)])))
     assert not [v for k, v in page.attrs if k in ("href", "src")]
+
+
+def test_sec_xss_01_a_saved_page_is_named_not_linked_in_the_file_report(tmp_path):
+    """Task 4.8 review: opened from disk, a saved page would run the site's script."""
+    (tmp_path / "evidence").mkdir()
+    (tmp_path / "evidence" / "home.html").write_text("<script>alert(1)</script>")
+    (tmp_path / "evidence" / "policy.txt").write_text("text")
+    ev = [{"file": "evidence/home.html"}, {"file": "evidence/policy.txt"}]
+    out = render(tmp_path, report([check("P1", "pass", evidence=ev)]))
+    hrefs = [v for k, v in Page(out).attrs if k == "href"]
+    assert hrefs == ["evidence/policy.txt"] and "evidence/home.html" in out
+
+
+def test_sec_xss_01_text_that_reorders_or_hides_itself_is_shown(tmp_path):
+    """Task 4.8 review: a bidi override would make "share with PARTNERS" read as "NO
+    PARTNERS" to a reviewer or a blind labeller; it is printed as [U+202E] instead."""
+    (tmp_path / "evidence").mkdir()
+    text = "we share data with \u202eSRENTRAP ON\u202c and\u200b hide\u2066 this"
+    (tmp_path / "evidence" / "policy.txt").write_text(text, encoding="utf-8")
+    ev = [{"file": "evidence/policy.txt", "start": 0, "end": len(text)}]
+    out = render(tmp_path, report([check("P1", "pass", evidence=ev)], target="a\u202e.test"))
+    assert not any(ch in out for ch in "\u202e\u202c\u200b\u2066")
+    assert "[U+202E]SRENTRAP ON[U+202C]" in out and "and[U+200B] hide[U+2066]" in out
+    # Indic scripts need the zero-width (non-)joiner: kept.
+    assert visible_controls("क्\u200dष") == "क्\u200dष"

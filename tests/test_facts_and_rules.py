@@ -218,3 +218,16 @@ def test_ruleset_needs_a_version(tmp_path):
 
 def test_default_ruleset_path_exists():
     assert DEFAULT_RULESET.is_file()
+
+
+def test_sec_brw_03_oversized_text_and_unknown_fields_are_refused():
+    """What a hostile browser sends back is bounded and schema-checked: a huge title or
+    reason is cut (the over-limit file is test_collector's), a fact with a field the
+    contract does not know is refused, and the error names the field."""
+    from dpdp_lens.collect.collector import scrub_text
+
+    assert len(scrub_text("<title>" + "x" * 100_000)) == 500
+    with pytest.raises(ValidationError, match="planted"):
+        TrackerHit(host="t.test", evidence=EV, planted="anything")
+    with pytest.raises(ValidationError, match="planted"):
+        EvidenceRef(file="a.json", planted=1)

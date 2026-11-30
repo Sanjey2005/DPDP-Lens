@@ -25,6 +25,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from psycopg.errors import QueryCanceled
 from sqlalchemy import create_engine, text
@@ -42,7 +43,8 @@ ERROR_FILE = "worker-error.txt"  # the child's last words, read by the parent
 BLOCKED_WORDS = {
     "reason": {"bad-url", "bad-port", "internal-name", "private-address", "no-address"},
     "stage": {"collector", "proxy"},
-    "kind": {"navigation", "redirect", "websocket", "subresource", "robots"},
+    # tunnel: an HTTPS request or a WebSocket (a CONNECT) that only the proxy's log shows
+    "kind": {"navigation", "redirect", "websocket", "subresource", "robots", "tunnel"},
     "address_type": {
         None,
         "loopback",
@@ -96,6 +98,67 @@ class Job:
     time_limit: int
     attempts: int
     bytes: int = 0
+    refusals_from: int = 0  # where the proxy's refusal log ended when this attempt began
+
+
+def proxy_user(scan_id: str) -> str:
+    """The proxy user name of a scan's requests (collector.PROXY_USER)."""
+    return f"scan-{UUID(scan_id).hex}"
+
+
+def refusals_path() -> Path | None:
+    """The proxy's refusal log (squid.conf, compose volume proxy-log), if mounted."""
+    path = os.environ.get("DPDP_PROXY_REFUSALS")
+    return Path(path) if path else None
+
+
+def log_size(path: Path | None) -> int:
+    try:
+        return path.stat().st_size if path else 0
+    except OSError:
+        return 0
+
+
+def _endpoint(url) -> tuple | None:
+    """(host, port) of a URL, or of a tunnel's ``host:port`` as Squid logs a CONNECT."""
+    try:
+        parts = urlsplit(url if "://" in url else f"//{url}")
+        default = {"http": 80, "ws": 80, "https": 443, "wss": 443}.get(parts.scheme)
+        return parts.hostname, parts.port or default
+    except (ValueError, TypeError):
+        return None
+
+
+def proxy_refusals(path: Path | None, since: int, user: str) -> list[dict]:
+    """This scan's refusals in the proxy's log, written after ``since``: one dict per
+    line with ``endpoint``, ``reason`` (our word) and ``kind``."""
+    from dpdp_lens.collect.urlcheck import PROXY_REASONS
+
+    if path is None:
+        return []
+    try:
+        with open(path, "rb") as f:
+            f.seek(since if since <= os.fstat(f.fileno()).st_size else 0)  # 0: restarted
+            # ponytail: reads every line since the scan began, other scans' too; the
+            # volume is capped at 64 MB, so this is bounded. Per-scan files if it is slow.
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            reason = PROXY_REASONS.get(entry["refused"])
+            if entry["user"] != user or reason is None:
+                continue
+            out.append({
+                "endpoint": _endpoint(entry["url"]),
+                "reason": reason,
+                "kind": "tunnel" if entry["method"] == "CONNECT" else "subresource",
+            })  # fmt: skip
+        except (ValueError, TypeError, KeyError):
+            continue  # a line cut short, or not ours
+    return out
 
 
 def site_host(url: str) -> str:
@@ -390,6 +453,7 @@ class Worker:
 
     def process(self, job: Job):
         out = Path(tempfile.mkdtemp(prefix=f"scan-{job.id}-", dir=self.root))
+        job.refusals_from = log_size(refusals_path())
         try:
             try:
                 self._execute(job, out)
@@ -431,16 +495,19 @@ class Worker:
 
     def _audit_blocked(self, job, out: Path):
         """One ``request-blocked`` audit row per request the scan refused as request
-        forgery (task 2.6), whatever the scan's outcome. Own small transaction."""
+        forgery (task 2.6), whatever the scan's outcome. Own small transaction.
+
+        Two sources: the collector's ``blocked.jsonl``, and the proxy's refusal log
+        (task 4.8), whose lines name the scan by its proxy user. A proxy refusal the
+        collector already recorded (same host and port) is not written twice."""
         from dpdp_lens import audit_log
         from dpdp_lens.collect.collector import BLOCKED_FILE, MAX_BLOCKED
 
-        path = out / BLOCKED_FILE
         try:
-            lines = path.read_text("utf-8").splitlines()[:MAX_BLOCKED]
+            lines = (out / BLOCKED_FILE).read_text("utf-8").splitlines()[:MAX_BLOCKED]
         except FileNotFoundError:
-            return
-        rows = []
+            lines = []
+        rows, seen = [], set()  # seen: endpoints the collector's proxy records name
         for line in lines:
             # Only our own fixed words reach the log: never a URL or a site's name.
             try:
@@ -448,8 +515,22 @@ class Worker:
                 detail = {k: record.get(k) for k in BLOCKED_WORDS}
                 if all(v in BLOCKED_WORDS[k] for k, v in detail.items()):
                     rows.append({k: v for k, v in detail.items() if v})
+                    if detail["stage"] == "proxy":
+                        seen.add(_endpoint(record.get("url")))
             except (ValueError, TypeError, AttributeError):
                 continue  # e.g. a line cut short when the scan was killed
+        logged = proxy_refusals(
+            refusals_path(), job.refusals_from, proxy_user(job.scan_id)
+        )
+        written = set()  # one row per endpoint and reason, however often it was asked
+        for entry in logged:
+            key = (entry["endpoint"], entry["reason"])
+            if len(rows) >= MAX_BLOCKED or entry["endpoint"] in seen or key in written:
+                continue
+            written.add(key)
+            rows.append({"stage": "proxy", "kind": entry["kind"], "reason": entry["reason"]})
+        if not rows:
+            return
         try:
             with self.engine.begin() as c:
                 owner = c.execute(
@@ -486,6 +567,7 @@ class Worker:
         from dpdp_lens.collect import Limits
 
         options = dict(self.scan_options)
+        options["proxy_user"] = proxy_user(job.scan_id)  # its refusals name the scan
         limits = options.get("limits", Limits())
         options["limits"] = replace(limits, site_s=min(limits.site_s, job.time_limit))
         proc = multiprocessing.get_context("spawn").Process(

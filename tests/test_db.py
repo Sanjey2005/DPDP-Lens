@@ -166,3 +166,104 @@ def test_jobs_one_running_per_site(conn):
         " 'cancelled')", s=scan(conn, "c@example.test"))  # fmt: skip
     refused(conn, "INSERT INTO jobs (scan_id, site_host, time_limit_seconds)"
             " VALUES (:s, 'b.test', 301)", s=scan(conn, "d@example.test"))  # fmt: skip
+
+
+# --- the app's own account (migration 0003, task 4.8) ---
+
+RIGHTS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+
+
+def rights(url, role):
+    """{table: set of rights} for ``role`` on every table and view in public."""
+    with create_engine(url).connect() as c:
+        names = c.execute(text(
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
+        )).scalars()  # fmt: skip
+        has = text("SELECT has_table_privilege(:u, :t, :r)")
+        return {
+            t: {r for r in RIGHTS if c.execute(has, {"u": role, "t": t, "r": r}).scalar()}
+            for t in names
+        }
+
+
+def test_sec_audit_01_app_account_only_adds_and_reads_audit_rows(postgres_url, app_db_url):
+    every = rights(postgres_url, db.APP_ROLE)
+    assert every.pop("audit_log") == {"SELECT", "INSERT"}
+    assert every.pop("alembic_version") == set()
+    # Every other table, and any a later migration adds (default privileges): the four
+    # the app needs, never TRUNCATE, REFERENCES or TRIGGER.
+    assert every and all(r == {"SELECT", "INSERT", "UPDATE", "DELETE"} for r in every.values())
+
+    engine = create_engine(app_db_url)
+    try:
+        with engine.connect() as c:
+            owned = c.execute(text(
+                "SELECT count(*) FROM pg_class WHERE relowner = current_user::regrole"
+            )).scalar()  # fmt: skip
+            assert owned == 0
+            attrs = c.execute(text(
+                "SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls"
+                " FROM pg_roles WHERE rolname = current_user"
+            )).scalar()  # fmt: skip
+            assert attrs is False
+            c.rollback()  # end the reads' implicit transaction
+            with c.begin():
+                c.execute(text("INSERT INTO audit_log (action) VALUES ('sign-in')"))
+            for statement, why in [
+                ("UPDATE audit_log SET action = 'x'", "permission denied"),
+                ("DELETE FROM audit_log", "permission denied"),
+                ("TRUNCATE audit_log", "permission denied"),
+                ("ALTER TABLE audit_log DISABLE TRIGGER USER", "must be owner"),
+                ("DROP TRIGGER audit_log_no_update_delete ON audit_log", "must be owner"),
+                ("DROP TABLE audit_log", "must be owner"),
+                ("SELECT nextval('audit_log_id_seq')", "permission denied"),
+                ("CREATE TABLE public.x (a int)", "permission denied"),
+                ("SET ROLE postgres", "permission denied"),
+            ]:
+                with pytest.raises(ProgrammingError, match=why), c.begin():
+                    c.execute(text(statement))
+            # A GRANT from a non-owner only warns "no privileges were granted".
+            with c.begin():
+                c.execute(text("GRANT UPDATE, DELETE ON audit_log TO dpdp_app"))
+    finally:
+        engine.dispose()
+    assert rights(postgres_url, db.APP_ROLE)["audit_log"] == {"SELECT", "INSERT"}
+
+
+def test_migration_0003_keeps_existing_rows(postgres_url, app_db_url):
+    """Upgrading a database that already holds data: nothing is lost or rewritten, and
+    the app's account reads and adds to it."""
+    db.downgrade(postgres_url, "0002")
+    owner = create_engine(postgres_url)
+    try:
+        with owner.begin() as c:
+            c.execute(text("TRUNCATE users, evidence CASCADE"))
+            c.execute(text(
+                "INSERT INTO users (email, password_hash) VALUES ('old@example.test', 'h')"
+            ))  # fmt: skip
+            audit_id = c.execute(text(
+                "INSERT INTO audit_log (action, detail) VALUES ('sign-up', '{\"k\": 1}')"
+                " RETURNING id"
+            )).scalar()  # fmt: skip
+    finally:
+        owner.dispose()
+    assert db.APP_ROLE not in roles(postgres_url)
+
+    db.upgrade(postgres_url)  # DPDP_APP_DB_PASSWORD is set by app_db_url
+    app = create_engine(app_db_url)
+    try:
+        with app.begin() as c:
+            assert c.execute(text("SELECT email FROM users")).scalars().all() == [
+                "old@example.test"
+            ]
+            row = c.execute(text("SELECT action, detail FROM audit_log WHERE id = :i"),
+                            {"i": audit_id}).one()  # fmt: skip
+            assert tuple(row) == ("sign-up", {"k": 1})
+            c.execute(text("INSERT INTO audit_log (action) VALUES ('sign-in')"))
+    finally:
+        app.dispose()
+
+
+def roles(url):
+    with create_engine(url).connect() as c:
+        return set(c.execute(text("SELECT rolname FROM pg_roles")).scalars())

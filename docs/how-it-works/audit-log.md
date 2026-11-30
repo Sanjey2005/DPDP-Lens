@@ -17,7 +17,7 @@ Every action on the platform adds one row to `audit_log`: when, who (`actor_user
 | `csrf-refused` | a state-changing request without the right anti-forgery token | `method`, `route` (the template, e.g. `/api/scans/{scan_id}`, never the raw path) |
 | `scan-submitted` | a scan is queued | target: the scan id |
 | `scan-refused` | a bad URL, request forgery (task 2.6), a site on the deny list, over the daily limit | `reason`: `bad-url`, `bad-port`, `internal-name`, `private-address`, `no-address`, `deny-list`, `daily-limit`; `address_type` (`loopback`, `link-local`, `private`, ...) when an address was seen |
-| `request-blocked` | a scan's request refused as request forgery, by the collector or the proxy (task 2.6, `request-forgery.md`); written by the worker | actor: the scan's owner; target: the scan id; `reason` as above, `stage` (`collector`, `proxy`), `kind` (`navigation`, `redirect`, `websocket`, `subresource`, `robots`), `address_type`; never a URL |
+| `request-blocked` | a scan's request refused as request forgery, by the collector or the proxy (task 2.6, `request-forgery.md`); written by the worker | actor: the scan's owner; target: the scan id; `reason` as above, `stage` (`collector`, `proxy`), `kind` (`navigation`, `redirect`, `websocket`, `subresource`, `robots`, `tunnel`: an HTTPS request or WebSocket refused at the tunnel, known from the proxy's log), `address_type`; never a URL |
 | `not-found` | a scan that is not the user's (or does not exist), or an evidence file that is not there | target: the scan id asked for; `route`: `status`, `report`, `evidence`, `delete` |
 | `report-viewed` | a report is sent | target: the scan id |
 | `report-refused` | the report is not ready yet (404) | target: the scan id; `reason`: `not-ready` |
@@ -43,8 +43,8 @@ A new action means adding it to `ACTIONS` in `audit_log.py` and to this table; `
 
 ## Limits (known, not hidden)
 
-- The app connects as the table's owner, who could drop the trigger (`ALTER TABLE ... DISABLE TRIGGER`). A separate database role with only `INSERT` and `SELECT` on `audit_log` would close that; it needs a second login in `compose.yaml` and `.env`, so it is not done here.
-- The scanner's own actions (pages loaded, banner clicks) are not in this log yet; that is a parked gap for the workers (task 2.2).
+- Since task 4.8 the app connects as `dpdp_app`, which has only `INSERT` and `SELECT` on `audit_log` and owns no table, so it cannot drop or disable the trigger either (`database.md`). The owner account, used only by migrations, still could.
+- The scanner's own actions (pages loaded, banner clicks, robots decisions) are not rows here: the collector writes them to the scan's `actions.json`, which the worker stores as the scan's evidence (SEC-AUDIT-03).
 - `dpdp purge` and a worker storing the same file cannot interleave. A Postgres advisory lock (key `EVIDENCE_LOCK` in `dpdp_lens/db/__init__.py`) is held shared by every worker while it stores evidence, until its transaction commits, and exclusive by `dpdp purge` for the whole purge: row delete, commit and file removal. So purge waits for running stores to finish, and stores wait for a purge (`tests/test_worker.py` shows purge waiting).
 - Rows are not throttled: a client sending forged requests or wrong passwords adds one row each (refused sign-ins are cheap, the 15-minute lock does not stop the rows). The log is never pruned, so a flood grows the table; a rate limit in front of the API (when a tunnel is added) is the fix.
 - The anonymous 401 ("sign in first") is not logged.

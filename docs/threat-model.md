@@ -1,6 +1,6 @@
 # Threat model and responsible-scanning policy
 
-Task 0.8. Status: **plan**. Nothing here is built yet. Each row names the control we will build, where it lives, the test that will prove it, and the task in `masterplan.md` section 9 that builds it. Task 4.8 writes the last missing tests and generates a status table from the test run; leftover risks are then written into section 5 of this file.
+Task 0.8, completed by task 4.8. Each row names the control, where it lives, the test that proves it, and the task in `masterplan.md` section 9 that built it. **The status of every row is generated, never written by hand:** `make security-report` runs every test whose name carries a test ID and writes `docs/security-status.md` from that run (`docs/how-it-works/security-report.md`). Rows whose test cannot run yet, and the risks that are left, are in section 5.
 
 ## 1. Method
 
@@ -110,7 +110,7 @@ Columns: **STRIDE** letter, **asset** and **boundary** from the tables above, th
 | T14 | Public page redirects (HTTP 30x, meta refresh, script) to an internal address | I, E | A6 | B5 | Every hop goes through the proxy, which checks the address it actually connects to | proxy; collector | SEC-SSRF-05: fake site redirecting to `127.0.0.1` is blocked and audited | 2.6 |
 | T15 | Hostname resolves to a private address | I, E | A6 | B5 | Proxy checks the resolved address, not the name | proxy | SEC-SSRF-06: test resolver maps a name to `127.0.0.1`; blocked | 2.6 |
 | T16 | DNS rebinding: first answer public (passes the API check), later answer private | I, E | A6 | B5 | The API check is advisory; the binding decision is made by the proxy at connect time, on the address it connects to. The API check alone is never trusted. | proxy | SEC-SSRF-07: test resolver that answers public then private; the second connection is refused (**needs a small test DNS server; not listed in 2.6**) | 2.6 |
-| T17 | Page opens a WebSocket or fetch to a private address from script | I, E | A6 | B4 | Same proxy rule; the browser has no other route | proxy | SEC-SSRF-08 | 2.6 |
+| T17 | Page opens a WebSocket or fetch to a private address from script | I, E | A6 | B4 | Same proxy rule; the browser has no other route. Every request carries its scan's proxy user name, so a refusal the browser never shows (an HTTPS sub-resource, a WebSocket tunnel) is still tied to its scan and audited (4.8) | proxy, worker | SEC-SSRF-08 | 2.6 |
 | T18 | Non-web ports or schemes (`file:`, `ftp:`, `gopher:`, port 22, 5432, 6379) | I, E | A6 | B1, B4 | API accepts only `http`/`https` on ports 80 and 443; proxy allows only ports 80 and 443 | API validator; proxy ACL | SEC-SSRF-09 | 2.6 |
 
 ### 2.3 Hostile page content reaching our pages
@@ -122,7 +122,7 @@ The scanned site controls its title, cookie names, URLs, script names, policy te
 | T19 | Script in a page title, cookie name, form label or tracker URL runs in a viewer's browser (stored XSS) | E, I | A1, A2 | B2 | Jinja autoescaping on in every template, never the `safe` filter on site data; a strict content security policy with no inline script | report templates, web app | SEC-XSS-01: the "injection" fake site's payloads appear as text in the report; a browser test sees no script run | 1.2 fixture, 1.11, 3.1 |
 | T20 | A `javascript:` or `data:` URL from the page becomes a clickable link in the report | E | A1 | B2 | Site URLs shown as text; made clickable only if the scheme is `http`/`https` | report templates | SEC-XSS-02 | 1.11 |
 | T21 | Policy text breaks out of a `<script>` block that carries chart data (`</script>`) | E | A1 | B2 | Data passed to charts with Jinja's `tojson` filter, never string-joined | dashboard templates | SEC-XSS-03 | 3.4 |
-| T22 | A stored file (saved page text, screenshot) is opened in our origin and runs as HTML | E | A1, A2 | B2 | Evidence served with a fixed type (`text/plain`, `image/png`), `X-Content-Type-Options: nosniff`, and as a download where it is not an image | API evidence route | SEC-XSS-04: saved text containing HTML is served as `text/plain` | 2.3, 3.1 |
+| T22 | A stored file (saved page text, screenshot) is opened in our origin and runs as HTML | E | A1, A2 | B2 | Every evidence file is sent as a download (`attachment`; an `<img>` still shows a screenshot) with a fixed type, `X-Content-Type-Options: nosniff` and a `sandbox` CSP; a saved HTML page goes out as its source, `text/plain`, named `.txt` (4.8 review), and the file report names it without linking it | API evidence route | SEC-XSS-04: saved text containing HTML is served as `text/plain` | 2.3, 3.1 |
 | T23 | Policy text starting with `=`, `+`, `-` or `@` runs as a formula when the label CSV is opened in a spreadsheet ([CSV injection](https://owasp.org/www-community/attacks/CSV_Injection)) | T | A8 | B2 | Cells starting with those characters are prefixed with `'` when the CSV is written | labelling page export | SEC-XSS-05 | 3.2 |
 | T24 | Text in the policy tells the language model to answer "present" for everything (prompt injection) | T | A8 | B6 | The model's answer is data, parsed into a fixed shape; a "present" is accepted only if its quote exists verbatim in the text and the NLI check finds it supports the claim (entailment gate) | policy module, gate | SEC-LLM-01: fake policy containing an instruction to the model; the gate refuses the unsupported "present" | 3.5, 3.7 |
 
@@ -161,7 +161,7 @@ The scanned site controls its title, cookie names, URLs, script names, policy te
 
 | ID | Threat | STRIDE | Asset | Bnd | Control | Where | Test | Task |
 |---|---|---|---|---|---|---|---|---|
-| T41 | A row in the audit log is changed or deleted | T, R | A5 | — | The application's database role may only insert into and read the audit table; a trigger refuses update and delete ([OWASP logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)) | database schema | SEC-AUDIT-01: update and delete on an audit row each fail (the 2.4 "done when") | 2.1, 2.4 |
+| T41 | A row in the audit log is changed or deleted | T, R | A5 | — | The application's own database account `dpdp_app` (migration 0003) may only insert into and read the audit table and owns no table, so it cannot drop the trigger either; a trigger refuses update, delete and truncate even for the owner ([OWASP logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)) | database schema | SEC-AUDIT-01: update and delete on an audit row each fail (the 2.4 "done when") | 2.1, 2.4 |
 | T42 | A user action happens with no record (sign-in, scan, report viewed, refusal, purge) | R | A5 | B1 | Each action writes its row in the same transaction as the action | API | SEC-AUDIT-02: one test per action | 2.4 |
 | T43 | The scanner's own actions are not recorded (each page load, each click, robots decision, refusal) | R | A5, A7 | B3 | The collector writes a per-scan action log (time, URL, action, reason) as evidence; the audit row for the scan points to it (**2.4 lists user actions only; this needs adding**) | collector, audit log | SEC-AUDIT-03: a fake-site scan's action log lists every page load and click, and nothing else happened | 1.3, 2.4 |
 | T44 | Audit log holds more personal data than needed | I | A1 | — | Rows hold user ID, action, time and target; no passwords, no session tokens, no cookie values | API | SEC-AUDIT-04: a test signs in and searches the audit table for the password and session token | 2.4 |
@@ -289,13 +289,33 @@ A verdict measures readiness against obligations that mostly apply from about Ma
 
 ## 5. Residual risks
 
-Threats where the control in scope reduces the risk but does not remove it. Task 4.8 adds to this list.
+Threats where the control in scope reduces the risk but does not remove it. Task 4.8 added the rows below the first six, and the table of test IDs that have no test of their own.
 
 | Risk | What is left | Why we accept it |
 |---|---|---|
 | T1, T3: an unknown browser bug | Containment only. A taken-over browser could also try to attack the worker's Playwright client through B3. | No patch exists for an unknown bug. The container holds nothing of value and the browser is replaced every job. |
-| T41: someone with database owner rights | Can still rewrite the audit table. | Only the owner has those rights. A hash chain over rows would make changes detectable; it is not in scope. |
+| T41: someone with database owner rights | The owner account (`POSTGRES_USER`, used only by migrations) can still disable the trigger and rewrite the audit table. The app's own account cannot (4.8). | Only the owner has that password, and nothing but `migrate` uses it. A hash chain over rows would make changes detectable; it is not in scope. |
 | T45: an invited user scans a site that has not opted out | The site gets up to 8 page loads at the limits above. | That is close to one visitor's traffic, it is logged against the user, and invites are given only to people we know. |
 | Hostile or illegal content | A user could point the scanner at a page with illegal content, and a screenshot would be stored. | Invite-only, every scan tied to a user, screenshots never public, evidence purged. |
 | Free tunnel (if 5.3 runs on the laptop) | Some tunnel services end HTTPS on their own servers, so they can see sign-in traffic. | Stated in the report. The cloud server (5.2), if obtained, removes it. |
 | Groq | Policy text leaves our machine. | It is public text. The local Ollama path avoids it entirely. |
+| T17, T10: proxy refusals and their scan (4.8) | The proxy user name is a label, not a secret: a taken-over browser could send another running scan's name and add refusal rows to that scan (fixed reasons only, never a URL). Refusal lines written after a worker reads the log (a request still in flight at the scan's end) are not imported. The refusal file lives in a 64 MB in-memory volume: a page that floods refusals for long enough fills it, and later refusals are then in the proxy's standard output only until the stack restarts. | The names are random per scan and only the browser of a running scan sees them; the rows carry only our fixed words. The scan limits (8 pages, 5 minutes, 10 scans a day per invited user) bound a flood; the proxy keeps working (`on-error=drop`). |
+| T5, T37: the proxy's standard output log | Docker keeps it with no size limit, so a page that makes many requests grows it on the host's disk. | The same scan limits bound it; set a size limit on Docker's log driver when the stack goes online (5.3). |
+| T19: text that reorders itself (4.8 review) | Bidi and zero-width characters are now shown as `[U+202E]` and so on in every page we render; a submitted URL with them is still accepted (only its owner sees it). | It can only confuse its own submitter; no script can run. |
+| T35 (4.8 review) | No `Strict-Transport-Security` header yet; a first visit over plain HTTP could be downgraded once online. | The app is not online before 5.3, which must add HSTS at its HTTPS front. |
+| Minor review items (4.8) | The 500 page from the server's own error handler carries no CSP or `nosniff`; the labelling CSV's domain cell is not passed through the spreadsheet guard. | The 500 body is fixed text; a host name cannot start with `=`, `+` or `@`, so no formula can form. |
+
+### Test IDs without a test of their own
+
+`make security-report` reads this table: an ID listed here and with no test shows as "leftover risk" with the reason; once a test with the ID in its name exists and passes, the row shows "pass" and the line here can go.
+
+<!-- leftover-tests -->
+| Test | Why there is no test yet |
+|---|---|
+| SEC-EVID-04 | `dpdp purge` by retention period is task 4.9's (not merged when 4.8 was built) |
+| SEC-EVID-05 | the check is not built: evidence hashes are checked when a file is stored, not when it is read, and re-running verdicts on saved evidence is task 4.3 |
+| SEC-SECRET-02 | the secret scan (gitleaks) is task 4.9's |
+| SEC-SECRET-05 | the dependency audit (pip-audit) is task 4.9's |
+| SEC-ABUSE-04 | not built: no request body size limit or per-account request rate limit in the API; needed before 5.3 puts it online (at the HTTPS front or in the app) |
+| SEC-NAMES-03 | the publishing job of task 5.1 does not exist yet |
+<!-- leftover-tests -->

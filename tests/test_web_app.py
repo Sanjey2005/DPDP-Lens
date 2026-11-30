@@ -13,6 +13,7 @@ import time
 from uuid import uuid4
 
 import pytest
+from conftest import as_owner
 from fakesites.server import FakeWeb
 from fastapi.testclient import TestClient
 from playwright.sync_api import expect, sync_playwright
@@ -20,7 +21,6 @@ from sqlalchemy import text
 from test_report_page import ALLOWED_TAGS, HOSTILE_PATHS, PAYLOADS, Page, check, report
 from test_worker import FAST, real_worker_options
 
-from dpdp_lens import db
 from dpdp_lens.api import create_app
 from dpdp_lens.api.auth import create_invite
 from dpdp_lens.worker import Worker
@@ -33,11 +33,10 @@ PAGE_TAGS = ALLOWED_TAGS | {"link", "nav", "form", "input", "button", "label", "
 
 
 @pytest.fixture
-def app(postgres_url, tmp_path, monkeypatch):
-    db.upgrade(postgres_url)
+def app(postgres_url, app_db_url, tmp_path, monkeypatch):
     monkeypatch.setenv("DPDP_DENY_LIST", str(tmp_path / "deny-list.txt"))  # empty
-    app = create_app(postgres_url, evidence_root=str(tmp_path / "evidence"))
-    sql(app, "TRUNCATE users, evidence, sign_in_failures RESTART IDENTITY CASCADE")
+    app = create_app(app_db_url, evidence_root=str(tmp_path / "evidence"))
+    as_owner(postgres_url, "TRUNCATE users, evidence, sign_in_failures RESTART IDENTITY CASCADE")
     yield app
     app.state.engine.dispose()
 
@@ -88,7 +87,7 @@ def assert_strict_headers(r):
 # --- signed out ---
 
 
-def test_a_signed_out_visitor_is_sent_to_sign_in(app):
+def test_sec_abuse_03_a_signed_out_visitor_is_sent_to_sign_in(app):
     c = browser(app)
     scan = uuid4()
     for path in ("/", "/scans", "/scans/new", f"/scans/{scan}", f"/scans/{scan}/report"):
@@ -129,7 +128,7 @@ def test_sign_up_sign_out_and_sign_in_through_the_forms(app):
 # --- the API's checks, through the pages ---
 
 
-def test_another_users_scan_page_is_not_found(app):
+def test_sec_iso_01_another_users_scan_page_is_not_found(app):
     a, b = sign_up(app, "a@example.test"), sign_up(app, "b@example.test")
     scan = submit(a)
     assert a.get(f"/scans/{scan}").status_code == 200
@@ -147,7 +146,7 @@ def test_another_users_scan_page_is_not_found(app):
     assert sorted(r[0] for r in rows) == ["report", "status", "status"]
 
 
-def test_a_form_post_without_the_csrf_token_is_refused(app):
+def test_sec_auth_04_a_form_post_without_the_csrf_token_is_refused(app):
     a = sign_up(app, "a@example.test")
     for data in ({"url": "https://a.test/"}, {"url": "https://a.test/", "csrf_token": "x" * 64}):
         r = a.post("/scans", data=data)
@@ -235,7 +234,7 @@ def test_sec_xss_03_hostile_report_through_the_report_page(app):
                " AND target = :s", s=scan)[0][0] == 1  # fmt: skip
 
 
-def test_every_page_carries_the_strict_headers_and_no_script(app):
+def test_sec_xss_01_every_page_carries_the_strict_headers_and_no_script(app):
     out = browser(app)
     pages = [out.get(p) for p in ("/sign-in", "/sign-up", "/static/app.css", "/static/report.css")]
     a = sign_up(app, "a@example.test")
@@ -278,11 +277,11 @@ def served(app):
 
 
 @pytest.fixture
-def worker(app, postgres_url):
+def worker(app, app_db_url):
     """One real worker in a thread: real pipeline and browser, the fake web as its proxy."""
     stop = threading.Event()
     with FakeWeb() as web:
-        w = Worker(postgres_url, app.state.evidence_root,
+        w = Worker(app_db_url, app.state.evidence_root,
                    scan_options=real_worker_options(web), **FAST)  # fmt: skip
 
         def loop():

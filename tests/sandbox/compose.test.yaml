@@ -30,6 +30,7 @@ services:
       DPDP_ALLOW_NETWORKS: ${DPDP_SANDBOX_SUBNET:?}
     volumes: !override
       - evidence:/app/evidence
+      - proxy-log:/app/proxy-log:ro
   browser:
     <<: *test-image
     networks:
@@ -40,6 +41,8 @@ services:
     volumes: !override
       - ./deploy/squid/squid.conf:/etc/squid/squid.conf:ro
       - ./deploy/squid/test-fake-web.conf:/etc/squid/local.conf:ro
+      - ./deploy/squid/scan-user.sh:/etc/squid/scan-user.sh:ro
+      - proxy-log:/var/log/squid
     # Squid asks the test DNS server, nothing else (dns_nameservers). Its address changes
     # per run, so the line is written at start into a small tmpfs of the tests (Squid's
     # user may write there); test-fake-web.conf includes it.

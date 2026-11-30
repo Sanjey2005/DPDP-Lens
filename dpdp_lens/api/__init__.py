@@ -23,7 +23,7 @@ from dpdp_lens.collect import urlcheck
 SAFE_MEDIA = {"image/png", "image/jpeg", "image/webp", "application/json", "text/plain"}
 EVIDENCE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Content-Security-Policy": "default-src 'none'; sandbox; frame-ancestors 'none'",
     "Cache-Control": "private, no-store",
 }
 # The scans a user may submit today: the calendar day in India.
@@ -274,14 +274,18 @@ def create_app(
                 not_found(c, request, user, scan_id, "evidence")
         if not found:
             raise HTTPException(404, "evidence file not found")
-        return FileResponse(
-            path,
-            media_type=row.media_type
-            if row.media_type in SAFE_MEDIA
-            else "application/octet-stream",
-            filename=PurePosixPath(name).name,
-            headers=EVIDENCE_HEADERS,
-        )
+        filename = PurePosixPath(name).name
+        if row.media_type == "text/html":
+            # A saved page is the site's own HTML, scripts and all: sent as its source
+            # (text), and named .txt, so a reviewer who opens the download does not run
+            # it either (task 4.8 review).
+            media, filename = "text/plain; charset=utf-8", f"{filename}.txt"
+        elif row.media_type in SAFE_MEDIA:
+            media = row.media_type
+        else:
+            media = "application/octet-stream"
+        return FileResponse(path, media_type=media, filename=filename,
+                            headers=EVIDENCE_HEADERS)  # fmt: skip
 
     @app.get("/api/aggregates")
     def aggregates(request: Request, user: User):

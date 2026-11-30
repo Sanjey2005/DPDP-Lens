@@ -11,6 +11,7 @@ Docs: docs/how-it-works/sandbox.md.
 import ipaddress
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -26,7 +27,11 @@ from dpdp_lens.collect import collector
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = "http://shop.example.test/"  # the fake site's name; the proxy resolves it
 MARKER = "DPDP-Lens sandbox fake site"
-SECRETS = ("POSTGRES_PASSWORD", "DPDP_DATABASE_URL", "GROQ_API_KEY")
+SECRETS = ("POSTGRES_PASSWORD", "DPDP_DATABASE_URL", "GROQ_API_KEY",
+           "DPDP_APP_DB_PASSWORD")
+# The proxy asks every request for a scan's user name (task 4.8); these tests use one.
+PROXY_USER = "scan-" + "5" * 32
+PROXY_URL = f"http://{PROXY_USER}:scan@proxy:3128"
 
 
 class Stack:
@@ -42,6 +47,7 @@ class Stack:
         self.env = {
             **os.environ,
             "POSTGRES_PASSWORD": "sandboxtest",
+            "DPDP_APP_DB_PASSWORD": "sandboxapp",  # the app's own account (0003)
             "DPDP_SANDBOX_IMAGE": self.image,
             "DPDP_SANDBOX_SUBNET": f"198.51.100.{net}/28",
             "DPDP_SANDBOX_SITE_IP": self.site_ip,
@@ -116,7 +122,7 @@ def tcp(host, port):
 """
 
 
-def test_sec_brw_01_browser_container_is_locked_down(stack):
+def test_sec_brw_01_and_sec_secret_03_browser_container_is_locked_down(stack):
     info = stack.inspect("browser")
     host = info["HostConfig"]
     assert host["ReadonlyRootfs"] is True
@@ -205,7 +211,7 @@ print(json.dumps({{"db": tcp("db", 5432), "site": tcp("{stack.site_ip}", 80)}}))
     assert seen == {"db": "connected", "site": "OSError"}
 
 
-def test_browser_cannot_reach_the_host_through_a_gateway(stack):
+def test_sec_brw_09_browser_cannot_reach_the_host_through_a_gateway(stack):
     """A plain internal network still gives the host an address on its bridge, and
     through it a container reaches any host service listening on 0.0.0.0. compose.yaml
     makes the internal networks "isolated", so the host has no address there."""
@@ -239,7 +245,7 @@ def test_a_public_page_loads_through_the_proxy(stack):
         "browser",
         f"""
         import json, urllib.request
-        proxy = urllib.request.ProxyHandler({{"http": "http://proxy:3128"}})
+        proxy = urllib.request.ProxyHandler({{"http": "{PROXY_URL}"}})
         reply = urllib.request.build_opener(proxy).open("{SITE}", timeout=10)
         print(json.dumps([reply.status, reply.read().decode()]))
         """,
@@ -266,13 +272,13 @@ REFUSED = {
 }
 
 
-def test_proxy_refuses_internal_destinations_and_logs_why(stack):
+def test_sec_ssrf_01_02_03_04_and_09_proxy_refuses_internal_destinations_and_logs_why(stack):
     seen = stack.python(
         "browser",
         f"""
         import json, urllib.error, urllib.request
-        proxy = urllib.request.ProxyHandler({{"http": "http://proxy:3128",
-                                              "https": "http://proxy:3128"}})
+        proxy = urllib.request.ProxyHandler({{"http": "{PROXY_URL}",
+                                              "https": "{PROXY_URL}"}})
         opener, out = urllib.request.build_opener(proxy), {{}}
         for url in {list(REFUSED)!r}:
             try:
@@ -301,7 +307,41 @@ def test_proxy_refuses_internal_destinations_and_logs_why(stack):
         assert refusals.get(logged) == reason, url
 
 
-def test_proxy_and_browser_publish_no_port(stack):
+NO_SCAN_NAME = """
+import json, urllib.error, urllib.request
+out = []
+for proxy in ("http://proxy:3128", "http://someone:scan@proxy:3128"):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy}))
+    try:
+        out.append(opener.open("http://shop.example.test/", timeout=10).status)
+    except urllib.error.HTTPError as error:
+        out.append(error.code)
+print(json.dumps(out))
+"""
+REFUSAL_FILE = """
+import json
+with open("/app/proxy-log/refused.jsonl") as f:
+    print(json.dumps([json.loads(line) for line in f]))
+"""
+
+
+def test_sec_ssrf_01_every_proxy_refusal_names_its_scan(stack):
+    """Task 4.8: a request without a scan's user name gets 407 and is not served; every
+    refusal the proxy logged is also in the refusal file the workers read (read-only),
+    under the user name of the scan that made it."""
+    assert stack.python("browser", NO_SCAN_NAME) == [407, 407]
+    refused = {(e["url"], e["refused"]) for e in stack.proxy_log() if e["refused"] != "-"}
+    in_file = stack.python("worker", REFUSAL_FILE)
+    assert refused and {(e["url"], e["refused"]) for e in in_file} == refused
+    assert all(re.fullmatch(r"scan-[0-9a-f]{32}", e["user"]) for e in in_file)
+    ours = {e["url"] for e in in_file if e["user"] == PROXY_USER}
+    assert {"http://127.0.0.1/", "10.0.0.1:443"} <= ours  # from the test above
+    done = stack.compose("exec", "-T", "worker", "python", "-c",
+                         "open('/app/proxy-log/x', 'w')", check=False)  # fmt: skip
+    assert done.returncode != 0  # the workers only read it
+
+
+def test_sec_abuse_02_proxy_and_browser_publish_no_port(stack):
     """SEC-ABUSE-02: nothing outside the compose networks can use the proxy. (The test
     stack resets the proxy's localhost port; compose.yaml's is checked without Docker.)"""
     for service in ("proxy", "browser"):
@@ -313,7 +353,7 @@ REMOTE_PAGE = """
 import json, os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-from dpdp_lens.collect.collector import open_browser
+from dpdp_lens.collect.collector import open_browser, proxy_settings
 
 WEBRTC = '''async () => {
   const pc = new RTCPeerConnection({iceServers: []});
@@ -339,7 +379,7 @@ TO_SERVER = '''async () => {
 }'''
 out = {}
 with sync_playwright() as p:
-    browser = open_browser(p, {"server": "http://proxy:3128"})
+    browser = open_browser(p, proxy_settings("http://proxy:3128"))
     page = browser.new_page()
     out["status"] = page.goto(os.environ["SITE"]).status
     out["text"] = page.inner_text("h1")
@@ -428,7 +468,7 @@ def test_end_to_end_a_worker_scans_through_the_remote_browser(stack):
 KILLED = """
 import os, signal
 from playwright.sync_api import sync_playwright
-from dpdp_lens.collect.collector import open_browser
+from dpdp_lens.collect.collector import open_browser, proxy_settings
 
 # Like the worker's scan process: its own group, killed as a whole. Under docker exec
 # this process already leads its own group, so setsid is refused and not needed.
@@ -437,7 +477,7 @@ try:
 except PermissionError:
     pass
 p = sync_playwright().start()
-page = open_browser(p, {"server": "http://proxy:3128"}).new_page()
+page = open_browser(p, proxy_settings("http://proxy:3128")).new_page()
 page.goto(os.environ["SITE"])
 os.killpg(0, signal.SIGKILL)  # what the worker does at the time limit or on cancel
 """
@@ -452,7 +492,7 @@ print(json.dumps(left))
 """
 
 
-def test_a_killed_scan_leaves_no_browser_behind(stack):
+def test_sec_brw_02_a_killed_scan_leaves_no_browser_behind(stack):
     """Killing the scan's process group (time limit, cancel, SIGTERM) ends its Chromium
     in the browser container too: the connection closes and the server closes it."""
     done = stack.compose(
@@ -474,7 +514,7 @@ def test_a_killed_scan_leaves_no_browser_behind(stack):
 PROXY_GET = """
 import json, os, urllib.error, urllib.request
 opener = urllib.request.build_opener(urllib.request.ProxyHandler(
-    {"http": "http://proxy:3128"}))
+    {"http": os.environ["PROXY_URL"]}))
 out = []
 for url in json.loads(os.environ["URLS"]):
     try:
@@ -488,7 +528,7 @@ print(json.dumps(out))
 
 def test_proxy_strips_a_forged_refusal_header_and_passes_public_addresses(stack):
     urls = ["http://shop.example.test/forged-refusal", "http://100.0.0.1/"]
-    seen = stack.python("browser", PROXY_GET, URLS=json.dumps(urls))
+    seen = stack.python("browser", PROXY_GET, URLS=json.dumps(urls), PROXY_URL=PROXY_URL)
     # A site's own X-DPDP-Refused never reaches the collector over plain HTTP.
     assert seen[0] == [200, None]
     # ::/96 in to_private does not catch IPv4 (Squid keeps IPv4 as ::ffff:a.b.c.d): a
@@ -505,7 +545,8 @@ def test_sec_ssrf_07_squid_checks_and_connects_with_one_dns_answer(stack):
     asked only once: the check and the connection used the same answer, and Squid kept
     it despite TTL 0 (negative_dns_ttl, 1 minute, is also its floor for answers)."""
     name = "rebind-squid.example.test"
-    seen = stack.python("browser", PROXY_GET, URLS=json.dumps([f"http://{name}/"] * 2))
+    seen = stack.python("browser", PROXY_GET, URLS=json.dumps([f"http://{name}/"] * 2),
+                        PROXY_URL=PROXY_URL)
     assert seen == [[200, None], [200, None]]
     assert [e["answer"] for e in stack.proxy_log("testdns") if e["name"] == name] == [
         stack.site_ip
@@ -532,6 +573,9 @@ FORGERY_SCANS = {  # scan target -> the request-blocked rows its scan must leave
         ("collector", "subresource", "private-address", "private"),
         ("collector", "websocket", "private-address", "private"),
         ("proxy", "subresource", "private-address", None),
+        # An HTTPS image whose name only the proxy resolves: the browser shows only a
+        # failed tunnel, so only the proxy's log knows (task 4.8, per-scan user names).
+        ("proxy", "tunnel", "private-address", None),
     ],
 }
 FORGERY_SCAN = """

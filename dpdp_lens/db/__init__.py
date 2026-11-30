@@ -15,6 +15,8 @@ MIGRATIONS = Path(__file__).parent / "migrations"
 # Advisory lock key for evidence files: a worker storing evidence holds it shared (until
 # its transaction commits), `dpdp purge` holds it exclusive. Any fixed number works.
 EVIDENCE_LOCK = 0x44504450  # "DPDP"
+# The app's own account (migration 0003): insert-only on the audit log, owns nothing.
+APP_ROLE = "dpdp_app"
 
 
 def database_url() -> str:

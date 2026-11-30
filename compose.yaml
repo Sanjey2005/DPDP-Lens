@@ -18,8 +18,10 @@ x-image: &image
 x-app: &app
   <<: *image
   environment: &app-env
-    # Inside the network the database is db:5432. Keep the password to letters and digits.
-    DPDP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-dpdp}:${POSTGRES_PASSWORD:-}@db:5432/${POSTGRES_DB:-dpdp}
+    # Inside the network the database is db:5432. Keep the passwords to letters and digits.
+    # The API and the workers use the app's own account, dpdp_app (migration 0003): it
+    # owns nothing and may only add to and read the audit log. Only migrate uses the owner.
+    DPDP_DATABASE_URL: postgresql+psycopg://dpdp_app:${DPDP_APP_DB_PASSWORD:-}@db:5432/${POSTGRES_DB:-dpdp}
     DPDP_EVIDENCE_ROOT: /app/evidence
     DPDP_DENY_LIST: /app/data/deny-list.txt
 
@@ -57,6 +59,11 @@ services:
   migrate:
     <<: *app
     command: ["alembic", "upgrade", "head"]
+    # The owner: makes the tables and dpdp_app, and sets dpdp_app's password from
+    # DPDP_APP_DB_PASSWORD on every start (database.md).
+    environment:
+      DPDP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-dpdp}:${POSTGRES_PASSWORD:-}@db:5432/${POSTGRES_DB:-dpdp}
+      DPDP_APP_DB_PASSWORD: ${DPDP_APP_DB_PASSWORD:-}
     restart: "no"
     read_only: true
     networks: [backend]
@@ -86,12 +93,19 @@ services:
     environment:
       <<: *app-env
       DPDP_BROWSER_WS: ws://browser:3000/
+      # The proxy's refusals, each naming its scan (task 4.8): the worker turns its own
+      # scan's into audit rows (docs/how-it-works/sandbox.md).
+      DPDP_PROXY_REFUSALS: /app/proxy-log/refused.jsonl
     init: true  # reaps the Playwright driver's child processes
+    # Squid's group (its image's _daemon_ user): to read the proxy's refusal log, which
+    # Squid writes readable by its group only. Read-only mount as well.
+    group_add: ["584792"]
     # SIGTERM: the worker gives its job back and exits; the grace covers that.
     stop_grace_period: 30s
     restart: unless-stopped
     volumes:
       - evidence:/app/evidence
+      - proxy-log:/app/proxy-log:ro
       - *deny-list
       - type: bind  # the sample's tags (K2); stays on the host, out of the image
         source: ./data/sites.csv
@@ -144,7 +158,6 @@ services:
     read_only: true
     tmpfs:
       - /var/spool/squid
-      - /var/log/squid
       - /run
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -156,6 +169,8 @@ services:
     volumes:
       - ./deploy/squid/squid.conf:/etc/squid/squid.conf:ro
       - ./deploy/squid/local.conf:/etc/squid/local.conf:ro
+      - ./deploy/squid/scan-user.sh:/etc/squid/scan-user.sh:ro
+      - proxy-log:/var/log/squid
     networks: [sandbox, egress]
     restart: unless-stopped
 
@@ -176,3 +191,11 @@ networks:
 volumes:
   db-data:
   evidence:
+  # The proxy's refusal log, shared with the workers (read-only there). In memory and
+  # capped: a page that floods refusals cannot fill the disk; when full, Squid drops new
+  # lines and those refusals are in its standard output only (sandbox.md, limits).
+  proxy-log:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=64m,uid=584792,gid=584792,mode=0750  # Squid's user in its image

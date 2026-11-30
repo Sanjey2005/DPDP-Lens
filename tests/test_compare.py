@@ -168,7 +168,7 @@ def run_all(worker):
         pass
 
 
-def test_two_versions_of_a_fake_site_give_the_right_three_lists(app, postgres_url):
+def test_two_versions_of_a_fake_site_give_the_right_three_lists(app, app_db_url):
     old_fails = {
         c for c, (verdict, _) in ANSWERS["bare-policy"].items() if verdict == "fail"
     }
@@ -180,7 +180,7 @@ def test_two_versions_of_a_fake_site_give_the_right_three_lists(app, postgres_ur
 
     me = sign_up(app, "a@example.test")
     with FakeWeb() as web:
-        worker = Worker(postgres_url, app.state.evidence_root,
+        worker = Worker(app_db_url, app.state.evidence_root,
                         scan_options=real_worker_options(web), **FAST)  # fmt: skip
         first = submit(me, URL)
         run_all(worker)

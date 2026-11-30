@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import signal
 import threading
 import time
@@ -93,6 +94,18 @@ RENDERABLE = ("text/html", "application/xhtml+xml", "text/plain")
 # they happen so a killed scan keeps them too. The worker turns each into an audit row.
 BLOCKED_FILE = "blocked.jsonl"
 MAX_BLOCKED = 100  # distinct records per scan; a page cannot flood the audit log
+# Every scan's requests carry its own proxy user name, so each refusal in the proxy's
+# log names its scan (task 4.8, squid.conf). A label, not a secret: the password is fixed.
+PROXY_USER = re.compile(r"scan-[0-9a-f]{32}")
+PROXY_PASSWORD = "scan"
+
+
+def proxy_settings(server: str, user: str | None = None) -> dict:
+    """Playwright proxy settings for one scan; ``user`` defaults to a fresh random one."""
+    user = user or f"scan-{secrets.token_hex(16)}"
+    if not PROXY_USER.fullmatch(user):
+        raise ValueError(f"proxy user must look like scan-<32 hex>, not {user!r}")
+    return {"server": server, "username": user, "password": PROXY_PASSWORD}
 
 
 NO_PROXY = (
@@ -269,6 +282,7 @@ class Collector:
         *,
         limits=Limits(),
         proxy=None,
+        proxy_user=None,
         no_proxy=False,
         ignore_https_errors=False,
         deny=None,
@@ -278,7 +292,7 @@ class Collector:
         if not proxy and not no_proxy:  # before anything starts (see open_browser)
             raise RuntimeError(NO_PROXY)
         self.target, self.out, self.limits = target, Path(out), limits
-        self.proxy = {"server": proxy} if proxy else None
+        self.proxy = proxy_settings(proxy, proxy_user) if proxy else None
         self.no_proxy = no_proxy
         self.ignore_https_errors = ignore_https_errors
         # None: read data/deny-list.txt, so a caller cannot skip the check by forgetting it.

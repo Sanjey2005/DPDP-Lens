@@ -31,7 +31,7 @@ The browser is the part of DPDP-Lens that runs code from strangers: every page i
 
 The browser shares no network with db or api, so their names do not even resolve there and their addresses are unreachable. On an internal network there is no default route, so a direct connection to any outside address fails at once ("network unreachable"), TCP or UDP.
 
-**The host itself.** A plain internal network still gives the host an address on its bridge (the gateway, e.g. 172.23.0.1), and through it a container reaches every host service listening on `0.0.0.0`: here, before the fix, a test listener on the host answered the browser through the `sandbox` gateway. So both internal networks use the bridge option `com.docker.network.bridge.gateway_mode_ipv4: isolated` (Docker 28+), which Docker added for exactly this case: an internal network whose bridge has no host address. Containers on the network still reach each other and Docker's DNS. It was chosen over `com.docker.network.bridge.inhibit_ipv4`, which has the same effect but is documented for setting a gateway by hand; on a Docker older than 28, use that instead. No host firewall rule is involved. The test `test_browser_cannot_reach_the_host_through_a_gateway` opens its own listener on the host (all addresses, a random port; never one of the owner's services) and shows the browser cannot reach it through the `sandbox` or `backend` gateway address, while the API container (on the normal `default` network) can, which proves the listener is reachable where a path exists.
+**The host itself.** A plain internal network still gives the host an address on its bridge (the gateway, e.g. 172.23.0.1), and through it a container reaches every host service listening on `0.0.0.0`: here, before the fix, a test listener on the host answered the browser through the `sandbox` gateway. So both internal networks use the bridge option `com.docker.network.bridge.gateway_mode_ipv4: isolated` (Docker 28+), which Docker added for exactly this case: an internal network whose bridge has no host address. Containers on the network still reach each other and Docker's DNS. It was chosen over `com.docker.network.bridge.inhibit_ipv4`, which has the same effect but is documented for setting a gateway by hand; on a Docker older than 28, use that instead. No host firewall rule is involved. The test `test_sec_brw_09_browser_cannot_reach_the_host_through_a_gateway` opens its own listener on the host (all addresses, a random port; never one of the owner's services) and shows the browser cannot reach it through the `sandbox` or `backend` gateway address, while the API container (on the normal `default` network) can, which proves the listener is reachable where a path exists.
 
 Docker's release notes (25.0.5 and 26.0, the CVE-2024-29018 fix) say its DNS server no longer forwards queries from a container that is only on internal networks, so DNS should be no side door either (documented, not tested here: testing it would mean a real DNS query). The worker has no route out of its own: what it fetches itself, robots.txt, goes through the proxy too (`dpdp worker --proxy http://proxy:3128`).
 
@@ -76,6 +76,7 @@ The responsible-scanning gate is unchanged: every limit is still applied in the 
 
 Rules are read in order; the first that matches decides:
 
+0. **A scan's user name** (task 4.8): a request without proxy credentials of the form `scan-<32 hex>` gets `407` and nothing else (see "Every refusal names its scan" below).
 1. **Ports.** Anything but 80 and 443 is refused (`port`). `CONNECT` is allowed to both: Playwright's own HTTP client (the gate's fetch, robots.txt) tunnels plain `http://` with `CONNECT host:80` (checked in the pinned driver, and seen in the proxy log).
 2. **Internal names** (`internal_name`): `localhost`, `*.localhost`, `*.internal` (so `host.docker.internal`), `*.local`, `*.home.arpa`, and any name without a dot, which covers every compose service (`db`, `api`, `proxy`, ...). No reverse DNS lookups are made for these checks (`-n`).
 3. `local.conf`: empty in production. The tests mount `test-fake-web.conf` here, which allows their fake site's documentation range.
@@ -92,7 +93,15 @@ The proxy container is locked down too: read-only, no capabilities, no new privi
 {"time":"2026-11-29T16:49:08Z","client":"172.22.0.2","method":"GET","url":"http://169.254.169.254/latest/meta-data/","status":"403","result":"TCP_DENIED","server":"-","bytes":"1630","refused":"private_address"}
 ```
 
-`refused` is `port`, `internal_name`, `private_address` or `client` for a refusal, `-` otherwise. For a tunnel, `url` is `host:port`. All values are strings.
+`refused` is `port`, `internal_name`, `private_address` or `client` for a refusal, `-` otherwise. For a tunnel, `url` is `host:port`. `user` is the scan's proxy user name (task 4.8). All values are strings.
+
+### Every refusal names its scan (task 4.8)
+
+The browser container is shared by all scans, so the proxy cannot tell scans apart by address. Each scan therefore sends its own **proxy user name**: the worker gives the collector `scan-<the scan id, 32 hex>`, the collector puts it in Playwright's proxy settings (browser and its own HTTP client alike), and a `dpdp audit` on the laptop gets a random one. Squid asks for it (`407`) and logs it (`%un`). The name is a label, not a password: the helper `deploy/squid/scan-user.sh` (shell built-ins only; the image has no other tools) accepts any name, and the `scan_user` ACL checks only its form. The check comes before every refusal rule, so every refusal is logged with its scan.
+
+Squid writes the refusals a second time, to `/var/log/squid/refused.jsonl` on the compose volume `proxy-log`. The worker mounts that volume read-only (and joins Squid's group, uid/gid 584792 in the image, to read it; Squid makes the file group-readable only). Before a scan the worker notes where the file ends; after it, it reads the lines written since, keeps those with its scan's user name, and writes each as a `request-blocked` row (`request-forgery.md`). So a refusal the browser never sees (an HTTPS image or a WebSocket refused at the tunnel, which looks like an unreachable site) is still in the scan's audit log.
+
+Why this design: it uses only what Squid already has (basic auth, `access_log` with an ACL), adds no service, and the worker already turns per-scan refusals into audit rows. The volume is a 64 MB in-memory one, so a page that floods refusals cannot fill the disk; when it is full, Squid drops new lines (`on-error=drop`) and keeps running. Rejected: a log-shipping helper per line (more code, a new process in the proxy); a proxy port per scan (Squid would need reconfiguring for every scan).
 
 ## Tests (`tests/test_sandbox.py`)
 
@@ -100,16 +109,17 @@ The module starts compose.yaml plus `tests/sandbox/compose.test.yaml` as a throw
 
 | Test | Shows |
 |---|---|
-| `test_sec_brw_01_browser_container_is_locked_down` | From inside: not root, no capabilities, no new privileges, a seccomp filter, `/` and `/app` read-only, no secret in the environment, no `.env` or data file; from Docker: limits set, no mounts. |
+| `test_sec_brw_01_and_sec_secret_03_browser_container_is_locked_down` | From inside: not root, no capabilities, no new privileges, a seccomp filter, `/` and `/app` read-only, no secret in the environment, no `.env` or data file; from Docker: limits set, no mounts. |
 | `test_sec_brw_09_browser_has_no_route_but_the_proxy` | From inside the browser: direct TCP to the "public" site, UDP to it, TCP to the database and the API (by name and by address) all fail; the proxy connects. Its only network is the internal `sandbox`. |
 | `test_worker_reaches_the_database_but_not_the_internet` | The worker reaches db, but not the site directly. |
 | `test_a_public_page_loads_through_the_proxy` | From inside the browser, the site loads through the proxy. |
-| `test_browser_cannot_reach_the_host_through_a_gateway` | The internal networks are isolated, and a listener of the test's own on the host is unreachable from the browser through their gateway addresses (reachable from the API, the control). |
-| `test_proxy_refuses_internal_destinations_and_logs_why` | 127.0.0.1, 169.254.169.254, 10.0.0.1 (plain and as a `CONNECT` tunnel to 443), `[::1]`, `[::ffff:127.0.0.1]`, the NAT64 and 6to4 forms of 127.0.0.1, a name resolving to a private address, `db`, `localhost`, `host.docker.internal`, ports 8080 and 8443 (tunnel): each 403, each with its JSON log line and reason. |
-| `test_proxy_and_browser_publish_no_port` | SEC-ABUSE-02. |
+| `test_sec_brw_09_browser_cannot_reach_the_host_through_a_gateway` | The internal networks are isolated, and a listener of the test's own on the host is unreachable from the browser through their gateway addresses (reachable from the API, the control). |
+| `test_sec_ssrf_01_02_03_04_and_09_proxy_refuses_internal_destinations_and_logs_why` | 127.0.0.1, 169.254.169.254, 10.0.0.1 (plain and as a `CONNECT` tunnel to 443), `[::1]`, `[::ffff:127.0.0.1]`, the NAT64 and 6to4 forms of 127.0.0.1, a name resolving to a private address, `db`, `localhost`, `host.docker.internal`, ports 8080 and 8443 (tunnel): each 403, each with its JSON log line and reason. |
+| `test_sec_ssrf_01_every_proxy_refusal_names_its_scan` | Task 4.8: no user name, or one of the wrong form, gets 407; every refusal in the proxy's output is also in the refusal file, under a `scan-...` name; the worker reads it and cannot write it. |
+| `test_sec_abuse_02_proxy_and_browser_publish_no_port` | SEC-ABUSE-02. |
 | `test_remote_browser_loads_the_page_with_its_sandbox_and_no_webrtc` | Through the browser server and `open_browser`: the page loads; WebRTC finds no candidate; a page's WebSocket and no-cors fetch to the browser server are refused by the proxy (log checked); Chromium's sandbox is on. |
 | `test_end_to_end_a_worker_scans_through_the_remote_browser` | A queued job is scanned by the compose worker through the remote browser and ends `done`; both the browser's and the worker's fetches went through the proxy; no Chromium is left afterwards. |
-| `test_a_killed_scan_leaves_no_browser_behind` | Killing a scan's process group, as the worker does at the time limit or on cancel, also ends its Chromium in the browser container. |
+| `test_sec_brw_02_a_killed_scan_leaves_no_browser_behind` | Killing a scan's process group, as the worker does at the time limit or on cancel, also ends its Chromium in the browser container. |
 | `test_proxy_strips_a_forged_refusal_header_and_passes_public_addresses`, `test_sec_ssrf_07_squid_checks_and_connects_with_one_dns_answer`, `test_sec_ssrf_05_06_07_08_scans_refuse_forgery_and_audit_it` | Task 2.6, see `request-forgery.md`. |
 | three `test_open_browser_*` | The switch point, without Docker. |
 
@@ -123,6 +133,7 @@ Run: `uv run pytest tests/test_sandbox.py` (about 40 s once the image layers are
 
 - **Done in 2.6** (`request-forgery.md`): refusals are tied to their scan by the collector, which reads the `X-DPDP-Refused` header Squid now adds to each refusal's 403 (and removes from websites' replies). `to_private` has `::/96` in place of `::/128 ::1/128`, so the old IPv4-compatible form (`[::127.0.0.1]`) is refused too; it does not touch IPv4 (a test shows a public address still passes). In the tests Squid asks only the test DNS server (`tests/sandbox/fakedns.py`, `dns_nameservers`, written at start into a small tmpfs), which also answers `shop.example.test` and `private.example.test`. Squid uses one cached DNS answer for its check and its connection: confirmed by the rebinding tests.
 - HTTPS reply bodies are not capped by the proxy (see above).
+- The refusal file (task 4.8): its lines are read when a scan ends, so a request still in flight then is missed; a full file (64 MB) drops lines until the stack restarts; a taken-over browser could send another running scan's user name (threat model section 5). The proxy's standard output log has no size limit in Docker yet.
 - The proxy allows any public address on 80 and 443, including the host's own public address if it has one: that reaches only what the host serves publicly anyway.
 - One browser container serves up to 4 scans at once; for more workers, `docker compose up --scale browser=N` (connections spread over the replicas by Docker's DNS).
 - A browser bug that escapes Chromium's sandbox runs as `pwuser` in a container with nothing in it, and could talk back to the worker's Playwright client (threat model, residual risks).

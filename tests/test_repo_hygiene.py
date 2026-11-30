@@ -1,5 +1,7 @@
 import subprocess
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parent.parent
 
 FORBIDDEN_DIRS = ("evidence", "results/raw", "data/apks", "data/policies", ".cache")
 
@@ -21,7 +23,7 @@ def forbidden(paths):
     return bad
 
 
-def test_forbidden_flags_bad_paths():
+def test_sec_secret_01_forbidden_flags_bad_paths():
     bad = [
         "data/sites.csv",
         "evidence/a/b.json",
@@ -50,8 +52,33 @@ def test_forbidden_allows_good_paths():
     assert forbidden(good) == []
 
 
-def test_no_forbidden_file_is_tracked():
+def test_sec_secret_01_no_forbidden_file_is_tracked():
     out = subprocess.run(
         ["git", "ls-files"], capture_output=True, text=True, check=True
     ).stdout.splitlines()
     assert forbidden(out) == []
+
+
+def test_sec_secret_04_ci_actions_pinned_by_hash_and_read_only():
+    """T52: every third-party action is pinned by its full commit hash (a tag can be
+    moved to other code), the workflow default is read-only, and no job asks for write
+    rights except a GitHub Pages job (task 5.1)."""
+    import re
+
+    import yaml
+
+    workflows = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+    assert workflows
+    for path in workflows:
+        flow = yaml.safe_load(path.read_text())
+        assert flow.get("permissions") == {"contents": "read"}, path.name
+        for name, job in flow["jobs"].items():
+            for step in job.get("steps", []):
+                uses = step.get("uses")
+                if uses and not uses.startswith("./"):
+                    assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", uses), uses
+            rights = job.get("permissions") or {}
+            if isinstance(rights, str):
+                rights = {"all": rights}
+            if "write" in rights.values():
+                assert "pages" in name, (path.name, name)

@@ -8,11 +8,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from conftest import as_owner
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from test_api import PASSWORD, SHA, client, invite, sign_in, sign_up, sql, submit
 
-from dpdp_lens import audit_log, db
+from dpdp_lens import audit_log
 from dpdp_lens.api import create_app
 from dpdp_lens.api.auth import CSRF_HEADER
 from dpdp_lens.cli import main
@@ -21,11 +22,10 @@ ADDRESS = "203.0.113.1"  # the test client's address (test_api.client)
 
 
 @pytest.fixture
-def app(postgres_url, tmp_path, monkeypatch):
-    db.upgrade(postgres_url)
+def app(postgres_url, app_db_url, tmp_path, monkeypatch):
     monkeypatch.setenv("DPDP_DENY_LIST", str(tmp_path / "deny-list.txt"))
-    app = create_app(postgres_url, evidence_root=str(tmp_path / "evidence"))
-    sql(app, "TRUNCATE users, evidence, sign_in_failures RESTART IDENTITY CASCADE")
+    app = create_app(app_db_url, evidence_root=str(tmp_path / "evidence"))
+    as_owner(postgres_url, "TRUNCATE users, evidence, sign_in_failures RESTART IDENTITY CASCADE")
     # The log cannot be emptied, so each test reads only the rows after this one.
     app.state.audit_from = sql(app, "SELECT coalesce(max(id), 0) FROM audit_log")[0][0]
     yield app
@@ -65,11 +65,17 @@ def add_evidence(app, scan, sha, name, path, data=b"bytes"):
     ["UPDATE audit_log SET action = 'purge'", "DELETE FROM audit_log",
      "TRUNCATE audit_log"],
 )  # fmt: skip
-def test_an_audit_row_cannot_be_changed_or_deleted(app, statement):
+def test_sec_audit_01_an_audit_row_cannot_be_changed_or_deleted(
+    app, postgres_url, statement
+):
+    """The app's account has no right to (migration 0003); even the owner, who has,
+    is stopped by the trigger (migration 0001)."""
     with app.state.engine.begin() as c:
         audit_log.record(c, "sign-out")
-    with pytest.raises(DBAPIError, match="append-only"):
+    with pytest.raises(DBAPIError, match="permission denied"):
         sql(app, statement)
+    with pytest.raises(DBAPIError, match="append-only"):
+        as_owner(postgres_url, statement)
     assert [r["action"] for r in log(app)] == ["sign-out"]
 
 
@@ -81,7 +87,7 @@ def test_the_vocabulary_is_fixed(app):
 # --- accounts ---
 
 
-def test_sign_up_sign_in_and_sign_out_are_logged(app):
+def test_sec_audit_02_sign_up_sign_in_and_sign_out_are_logged(app):
     a = sign_up(app, "a@example.test")
     me = user_id(app, "a@example.test")
     r = sign_in(a, "a@example.test")
@@ -93,7 +99,7 @@ def test_sign_up_sign_in_and_sign_out_are_logged(app):
     assert all(r["actor_user_id"] == me and r["ip"] == ADDRESS for r in rows)
 
 
-def test_refused_sign_ups_are_logged_without_the_code_or_email(app):
+def test_sec_audit_02_and_04_refused_sign_ups_are_logged_without_the_code_or_email(app):
     c = client(app)
     bad = c.post("/api/sign-up", json={"invite_code": "no-such-code",
                                        "email": "x@example.test", "password": PASSWORD})  # fmt: skip
@@ -113,7 +119,7 @@ def test_refused_sign_ups_are_logged_without_the_code_or_email(app):
     assert "no-such-code" not in text_of_log and "@example.test" not in text_of_log
 
 
-def test_failed_and_throttled_sign_ins_name_the_account_never_the_email(app):
+def test_sec_audit_02_and_04_failed_and_throttled_sign_ins_name_the_account_never_the_email(app):
     sign_up(app, "a@example.test")
     me = user_id(app, "a@example.test")
     c = client(app)
@@ -147,7 +153,7 @@ def test_an_unknown_email_gets_the_same_reply_and_no_actor(app):
     assert hashlib.sha256(b"nobody@example.test").hexdigest() not in str(rows)
 
 
-def test_a_bad_csrf_token_is_logged(app):
+def test_sec_audit_02_a_bad_csrf_token_is_logged(app):
     a = sign_up(app, "a@example.test")
     a.headers[CSRF_HEADER] = "forged"
     assert submit(a).status_code == 403
@@ -164,7 +170,7 @@ def test_a_bad_csrf_token_is_logged(app):
 # --- scans ---
 
 
-def test_scans_submitted_and_refused_are_logged(app, tmp_path):
+def test_sec_audit_02_and_sec_abuse_01_scans_submitted_and_refused_are_logged(app, tmp_path):
     (tmp_path / "deny-list.txt").write_text("blocked.test\n")
     a = sign_up(app, "a@example.test")
     me = user_id(app, "a@example.test")
@@ -222,7 +228,7 @@ def test_sec_ssrf_01_to_09_api_refuses_forgery_and_logs_why(app, monkeypatch):
         assert host not in text_of_log  # the kind of address, never the site
 
 
-def test_report_and_evidence_views_and_other_users_scans_are_logged(app):
+def test_sec_audit_02_report_and_evidence_views_and_other_users_scans_are_logged(app):
     a, b = sign_up(app, "a@example.test"), sign_up(app, "b@example.test")
     scan = submit(a).json()["id"]
     add_evidence(app, scan, SHA, "shot.png", f"evidence/{SHA}.png")
@@ -258,7 +264,7 @@ def test_report_and_evidence_views_and_other_users_scans_are_logged(app):
 # --- purge ---
 
 
-def test_the_owner_purges_a_scan_and_another_user_cannot(app):
+def test_sec_audit_02_the_owner_purges_a_scan_and_another_user_cannot(app):
     a, b = sign_up(app, "a@example.test"), sign_up(app, "b@example.test")
     scan = submit(a).json()["id"]
     assert sql(app, "SELECT status FROM scans")[0][0] == "queued"  # queued: deletable
@@ -330,7 +336,7 @@ def test_a_scan_started_during_the_delete_is_kept(app):
 
 
 def test_dpdp_purge_keeps_evidence_another_scan_still_links(
-    app, postgres_url, tmp_path, monkeypatch, capsys
+    app, app_db_url, tmp_path, monkeypatch, capsys
 ):
     a, b = sign_up(app, "a@example.test"), sign_up(app, "b@example.test")
     mine, theirs = submit(a).json()["id"], submit(b).json()["id"]
@@ -345,7 +351,7 @@ def test_dpdp_purge_keeps_evidence_another_scan_still_links(
     add_evidence(app, mine, link, "link.png", "evidence/link.png")
 
     a.delete(f"/api/scans/{mine}")
-    monkeypatch.setenv("DPDP_DATABASE_URL", postgres_url)
+    monkeypatch.setenv("DPDP_DATABASE_URL", app_db_url)
     main(["purge", "--evidence-root", str(root)])
     assert "purged 2 unlinked evidence rows and 2 files" in capsys.readouterr().out
 
@@ -357,3 +363,28 @@ def test_dpdp_purge_keeps_evidence_another_scan_still_links(
     assert outside.read_text() == "not evidence"
     purges = [r["detail"] for r in log(app, "purge")]
     assert purges == [{"scope": "scan"}, {"scope": "evidence", "rows": 2, "files": 2}]
+
+
+def test_sec_audit_04_no_password_token_or_code_in_the_log(app):
+    """T44: after sign-up, sign-in, a scan and sign-out, the whole log holds none of the
+    secrets that passed through, nor the e-mail."""
+    code = invite(app)
+    c = client(app)
+    r = c.post("/api/sign-up", json={"invite_code": code, "email": "a@example.test",
+                                     "password": PASSWORD})  # fmt: skip
+    assert r.status_code == 201
+    secrets_seen = {PASSWORD, code, r.json()["csrf_token"], "a@example.test"}
+    secrets_seen |= set(c.cookies.values())  # the sign-up's session
+    c = client(app)  # sign in again from a fresh browser
+    r = sign_in(c, "a@example.test")
+    c.headers[CSRF_HEADER] = r.json()["csrf_token"]
+    secrets_seen |= {r.json()["csrf_token"], *c.cookies.values()}
+    assert submit(c).status_code == 201
+    assert c.post("/api/sign-out").status_code == 200
+    rows = sql(app, "SELECT row_to_json(a)::text FROM audit_log a WHERE id > :f",
+               f=app.state.audit_from)  # fmt: skip
+    text_of_log = " ".join(r[0] for r in rows)
+    assert len(rows) >= 4
+    for secret in secrets_seen:
+        assert secret and secret not in text_of_log
+        assert hashlib.sha256(secret.encode()).hexdigest() not in text_of_log

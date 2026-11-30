@@ -1,5 +1,8 @@
 name: CI
 on: [push, pull_request]
+# Read-only by default (threat model T52); a job that needs more says so itself.
+permissions:
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -16,7 +19,7 @@ jobs:
       DPDP_TEST_DATABASE_URL: postgresql+psycopg://postgres:test@localhost:5432/postgres
       DPDP_SKIP_SANDBOX_TESTS: "1"  # run by the sandbox job below
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync
       - run: uv run playwright install --with-deps chromium
@@ -27,7 +30,7 @@ jobs:
   sandbox:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync
       - run: uv run pytest tests/test_sandbox.py

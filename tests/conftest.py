@@ -91,3 +91,33 @@ def postgres_url():
         yield dsn.replace("postgresql://", "postgresql+psycopg://", 1)
     finally:
         subprocess.run(["docker", "rm", "-f", name], check=False, capture_output=True)
+
+
+APP_DB_PASSWORD = "apptest1"  # the throwaway database's app account (migration 0003)
+
+
+@pytest.fixture
+def app_db_url(postgres_url, monkeypatch):
+    """The throwaway database at head, as the app's own account ``dpdp_app``: what the
+    API, the workers and the CLI use. ``postgres_url`` stays the owner (migrations and
+    test set-up, such as TRUNCATE, which the app account may not do)."""
+    from sqlalchemy.engine import make_url
+
+    from dpdp_lens import db
+
+    monkeypatch.setenv("DPDP_APP_DB_PASSWORD", APP_DB_PASSWORD)
+    db.upgrade(postgres_url)  # env.py sets the password
+    url = make_url(postgres_url).set(username=db.APP_ROLE, password=APP_DB_PASSWORD)
+    return url.render_as_string(hide_password=False)
+
+
+def as_owner(url, statement):
+    """Run one statement as the owner (test set-up the app account may not do)."""
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(url)
+    try:
+        with engine.begin() as c:
+            c.execute(text(statement))
+    finally:
+        engine.dispose()
