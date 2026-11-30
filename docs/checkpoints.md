@@ -118,3 +118,35 @@ Tasks 3.1-3.7 are merged on `main`, not pushed. 3.6 was yours. 3.8 waits for the
 
 **Plan gaps (for a checkpoint; not built)**
 - From earlier checkpoints, still open: a log of the scanner's own actions (now in `PARKED.md`, as you agreed). Now covered: a minimum group size on public figures (3.4).
+
+## Phase 4 Part 1 checkpoint pack (Mon 30 Nov)
+
+Tasks 4.1, 4.4, 4.8 and 4.9 are merged on `main`, not pushed. CI passed on GitHub for your Phase 3 push, so there was nothing to fix. Each task was checked by an independent agent before merging; 4.8 and 4.9 (secrets, database account, deleting evidence) had an opus security review, which found no must-fix and several should-fix items, all fixed before merging.
+
+**What now works**
+- **4.1 `dpdp eval`:** reads the label files and the saved scans, and writes precision, recall and coverage per check with 95% intervals, agreement between two labellers (Cohen's kappa: agreement beyond chance), the RQ2 comparison (each evidence source alone against fused) and the RQ3 comparison (the four policy modes). Nothing is fetched and no model is asked: stored replies only. A small hand-worked label set gives exactly the hand-worked numbers.
+- **4.4 Scalability:** the same jobs on the fake sites with 1, 2, 4 and 8 workers: about 1,190, 2,360, 4,290 and 6,470 pages an hour (`results/scale/scale.json`, chart `scale.svg`). 2 of 29 jobs failed at every count (the deliberately hostile fake sites); no retries were needed.
+- **4.8 Security:** every row of the threat model has a test, and `make security-report` writes `docs/security-status.md` from the test run itself: 65 rows pass, 3 are written-down leftover risks. The app now uses its own database account that can only add to and read the audit log, and every refusal the proxy makes is tied to its scan.
+- **4.9 Supply chain and data:** `make checks` runs the dependency audit, the secret scan (files and the whole git history), a check that stored evidence holds no cookie values or personal data, and a retention report. `make purge-old` deletes evidence older than 90 days (audited).
+
+**How to try it**
+1. `make checks`. Good result: "Found no known vulnerabilities", "no secrets found", "no cookie values or personal data found".
+2. `make security-report`. Good result: the summary line says 65 pass and 3 leftover risk, and the command ends without an error.
+3. `uv run dpdp eval --help`. It has nothing to measure until your labels exist.
+
+**Decided on your behalf (technical, within the plan; say if you disagree)**
+- Workers ran as separate sessions this time, one branch each.
+- 4.1: when one labeller has both a blind and an assisted label for a site and check, the blind one counts. When two labellers disagree, that site and check is left out of the figures and counted as disputed. An "unclear" label counts toward coverage, not precision or recall. `results/eval/checks.json` (what the dashboard shows) is written from test labels only; dev figures are marked "dev, tuning only". Figures are plain SVG, because matplotlib is not installed.
+- 4.1: for N1 the rule reads one evidence block, so "page alone" equals "fused" in RQ2. That is the rule as written; the note says so.
+- 4.8: the new database account is `dpdp_app`. The owner account (`POSTGRES_USER`) only runs migrations. Saved HTML from scanned sites is now served as plain text, never as a page. Hidden direction-changing and zero-width characters are shown visibly. GitHub Actions in CI are pinned by commit hash.
+- 4.8: the proxy names each scan by a user name made from the scan's id. Not secret, and it need not be: only a taken-over browser could send another name, and the refusal rows hold only fixed words. The proxy's refusal log is emptied once it passes 4 MB and no scan is reading it; a scan that may have lost lines says so.
+- 4.9: `make checks`, not a `dpdp` command, because two of the four checks are outside tools about the repository (uv's audit, gitleaks in Docker). uv is pinned in CI at 0.11.21, because its audit command is a preview feature. Retention is 90 days by default (`RETAIN=30d make purge-old` changes it), and the check only reports; it never deletes. After a purge, an old report still lists its evidence, and opening a purged file gives "not found".
+
+**Open for you**
+- Add `DPDP_APP_DB_PASSWORD=<your own, letters and digits>` to `.env`. Without it the API and the workers cannot sign in to the database. For the laptop CLI, `DPDP_DATABASE_URL` now uses `dpdp_app` and that password (see `.env.example`).
+- 0.7, 1.8 and 4.2 (your three jobs), then say "labels done" and 4.3 runs.
+
+**Leftover risks (written in the threat model, not built)**
+- T40: evidence changed after a scan. Its hash is checked when it is stored, not when it is read. The 4.3 snapshot test (verdicts re-run on saved evidence) covers part of it.
+- T48: the API flooded with huge requests or many requests. No request size or rate limit yet; needed before Phase 5 puts it online, at the HTTPS front or in the app.
+- T68, part 3: site names leaking through the public publishing job. That job is task 5.1.

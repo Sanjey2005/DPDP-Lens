@@ -11,17 +11,16 @@ Owners used below: **You** (Sanjey), **Team** (the other three members), **Claud
 
 ## Where things stand
 
-Updated Mon 30 Nov 2026 by the Phase 3 orchestrator. The orchestrator chat keeps this block current (see `ORCHESTRATOR.md`).
+Updated Mon 30 Nov 2026 by the Phase 4 orchestrator. The orchestrator chat keeps this block current (see `ORCHESTRATOR.md`).
 
-- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), all of Phase 1 and Phase 2, and Phase 3 tasks 3.1-3.7 (3.6 done by you). 1,377 tests pass locally (about 9 minutes; the sandbox and database tests need Docker); ruff clean. CI passed on GitHub for the Phase 2 push (Sun 29 Nov).
-- **What works:** everything from Phase 2, plus: web pages on `uv run dpdp serve` (sign-in, invite sign-up, submit a URL, progress, report, my scans, scan again and compare, labelling in blind and assisted mode); a public study dashboard and method page at `/dashboard/` and `dpdp export-static <dir>` for GitHub Pages (no site names, no group under 5 sites); policy checks in four modes (`patterns`, `llm`, `llm+entail`, `combined`) with Groq `qwen/qwen3.8-27b` pinned, Ollama `qwen3:1.7b` as offline fallback, an entailment gate on CPU, stored replies and a daily token budget. Notes in `docs/how-it-works/` (web-app, dashboard, labelling, rescan-compare, entailment-gate, llm-modes).
-- **Phase 3 checkpoint pack** (decisions made on your behalf, open items, plan gaps): `docs/checkpoints.md`, section "Phase 3 checkpoint pack".
-- **Checkpoint 1 (Thu 3 Dec) is ready.** Items, decisions and plan gaps are in `docs/checkpoints.md`.
-- **Built and merged, unticked until your check at Checkpoint 1:** 0.7 site list, 1.2 answer table, 1.3 real-site evidence, 1.7 policy spot-check, 1.8 codebook test.
-- **Kept out of git (local only):** `data/sites.csv`, `data/sampling/`, `data/policies/`, `data/deny-list.txt`, `evidence/`, `results/raw/` (labels, model replies, the model trial), `.cache/models/` (NLI and embedding weights; fetch with `uv run python -m dpdp_lens.policy.models`), `.env`.
-- **Next:** Checkpoint 2 (Tue 8 Dec, You). Phase 4 from 4.1 in a new orchestrator chat. 3.8 starts only once 4.5 is under way; 3.9 is yours.
-- **Waiting on you:** 0.6; Checkpoint 1; Checkpoint 2; 3.9 APKs by Mon 14 Dec.
-- **Worker branches:** all merged (`task-3-*`, `worktree-agent-*`). Leftover branches and agent worktrees under `.claude/worktrees/` can be deleted once you have pushed.
+- **On `main`, not pushed:** all of Phase 0 except 0.6 (You), all of Phase 1 to 3 except 3.8 (waits for 4.5) and 3.9 (You), and Phase 4 tasks 4.1, 4.4, 4.8, 4.9. Full test suite and ruff pass locally (the sandbox and database tests need Docker). CI passed on GitHub for the Phase 3 push.
+- **What works:** everything from Phase 3, plus: `dpdp eval` (precision, recall, coverage with Wilson intervals, labeller agreement, RQ2 and RQ3; writes `results/eval/`); the scalability result `results/scale/` (1, 2, 4, 8 workers); `make security-report` (status table `docs/security-status.md` generated from the test run, one row per threat); `make checks` (dependency audit, secret scan, stored-evidence check, retention report) and `dpdp purge --older-than`; an app database account `dpdp_app` that can only add to and read the audit log; proxy refusals tied to their scan. Notes in `docs/how-it-works/` (eval, scalability, security-report, supply-chain).
+- **Phase 4 Part 1 checkpoint pack:** `docs/checkpoints.md`, section "Phase 4 Part 1 checkpoint pack".
+- **Built and merged, unticked until your check:** 0.7 site list, 1.2 answer table, 1.3 real-site evidence, 1.7 policy spot-check, 1.8 codebook test.
+- **Kept out of git (local only):** `data/sites.csv`, `data/sampling/`, `data/policies/`, `data/deny-list.txt`, `evidence/`, `results/raw/` (labels, model replies, the model trial, security junit), `.cache/models/`, `.env`.
+- **Next:** 4.2 (You: confirm 0.7, scan the 10 dev sites, codebook test 1.8, assisted labels). Then 4.3 in this orchestrator chat, which also settles how the study run gets its language-model answers. 4.5 starts only on your "go". 3.8 starts once 4.5 is under way.
+- **Waiting on you:** 0.6; 0.7; 1.8; 4.2; Checkpoint 2; 3.9 APKs by Mon 14 Dec; add `DPDP_APP_DB_PASSWORD` to `.env`.
+- **Worker branches:** all merged (`claude/task-4-*`). Leftover branches and agent worktrees under `.claude/worktrees/` can be deleted once you have pushed.
 
 ---
 
@@ -400,7 +399,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 
 ### Phase 4 — Tune, freeze, run the study (Wed 9 – Wed 16 Dec)
 
-- [ ] **4.1 Evaluation scripts** · Claude (opus · high) · needs 1.1 · can start Sat 5 Dec
+- [x] **4.1 Evaluation scripts** · Claude (opus · high) · needs 1.1 · can start Sat 5 Dec
   `dpdp eval`: precision, recall and coverage per check with confidence intervals; agreement between two labellers; the RQ2 comparison (each source alone against fused); the RQ3 comparison (the four policy modes). Writes result files and figures.
   **Done when:** a tiny hand-worked label set gives exactly the expected numbers.
 - [ ] **4.2 Assisted labelling of the 10 dev sites** · You, Team welcome · needs 1.10, 3.2 · Wed 9 – Thu 10 Dec
@@ -408,7 +407,7 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [ ] **4.3 Dev-set tuning and pipeline freeze v1.0** · Claude (opus · high) with You · needs 3.7, 4.1, 4.2 · Fri 11 Dec
   Go through every dev-set disagreement: fix it, or write it down as a limit. Choose the policy mode the study will report, from the dev results. Then tag pipeline v1.0 and save the verdict snapshot that rule 8.4 compares against.
   **Done when:** each disagreement has a decision in `docs/error-analysis.md`, the tag exists, and the snapshot test passes.
-- [ ] **4.4 Controlled scalability run** · Claude (sonnet · medium) · needs 2.2
+- [x] **4.4 Controlled scalability run** · Claude (sonnet · medium) · needs 2.2
   The same set of jobs against the fake sites with 1, 2, 4 and 8 workers: pages per hour, failure rate, retry rate. No real site is touched.
   **Done when:** a result file and a chart exist for the four worker counts.
 - [ ] **4.5 Study run** · Claude (sonnet · medium) with You · needs 4.3 · starts only on your go · from Sat 12 Dec
@@ -420,11 +419,11 @@ At most 4 workers at once. A task can start when everything under "needs" is don
 - [ ] **4.7 Android run** · Claude (sonnet · medium) · needs 3.8, 3.9
   Run the module on the collected APKs and add an app section to the dashboard.
   **Done when:** app results appear in the dashboard, aggregate only, and the no-site-names test passes again.
-- [ ] **4.8 Security tests complete, with a generated status report** · Claude (opus · high) · needs 2.6, 3.1
+- [x] **4.8 Security tests complete, with a generated status report** · Claude (opus · high) · needs 2.6, 3.1
   A test for every threat-model row. `make security-report` builds the status table from the test run.
   **Done when:** the generated table shows a passing test on every row, and leftover risks are written into the threat model. Includes an opus security review of the report page (it shows content copied from scanned sites) before Phase 5 puts it online; its findings are fixed or written down.
   Also done when (added at the Phase 2 checkpoint, agreed by you on Mon 30 Nov): the app uses a separate database account that can only add rows to the audit log; and every refusal the proxy makes is linked to its scan.
-- [ ] **4.9 Supply-chain and data checks** · Claude (opus · high)
+- [x] **4.9 Supply-chain and data checks** · Claude (opus · high)
   Dependency audit, secret scan, a check that stored evidence holds no cookie values or personal data, and `dpdp purge` for old evidence.
   **Done when:** all four run from one command and pass; purge is covered by a test and writes an audit row.
 
