@@ -40,6 +40,16 @@ $$;
 -- Whatever the role was before: a plain login, nothing more.
 ALTER ROLE {APP_ROLE} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
     NOBYPASSRLS NOINHERIT;
+-- ...and a member of no other role: NOINHERIT alone still allows SET ROLE to one.
+DO $$
+DECLARE m record;
+BEGIN
+    FOR m IN SELECT roleid::regrole AS role, grantor::regrole AS grantor
+             FROM pg_auth_members WHERE member = '{APP_ROLE}'::regrole LOOP
+        EXECUTE format('REVOKE %s FROM {APP_ROLE} GRANTED BY %s', m.role, m.grantor);
+    END LOOP;
+END
+$$;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {APP_ROLE};
 REVOKE UPDATE, DELETE ON audit_log FROM {APP_ROLE};
 REVOKE ALL ON alembic_version FROM {APP_ROLE};
@@ -52,8 +62,27 @@ def upgrade() -> None:
     op.get_bind().connection.dbapi_connection.cursor().execute(UPGRADE)
 
 
+# Roles belong to the whole server, not to this database. DROP OWNED takes away the
+# role's rights and default privileges here; the role itself is dropped only if nothing
+# else on the server still refers to it (rights in another database, an object it owns,
+# a membership), else it is kept, without a login, and a notice says so.
+DOWNGRADE = f"""
+DROP OWNED BY {APP_ROLE};
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM pg_shdepend d WHERE d.refobjid = '{APP_ROLE}'::regrole
+               AND d.dbid <> (SELECT oid FROM pg_database WHERE datname = current_database()))
+       OR EXISTS (SELECT FROM pg_auth_members
+                  WHERE member = '{APP_ROLE}'::regrole OR roleid = '{APP_ROLE}'::regrole) THEN
+        ALTER ROLE {APP_ROLE} NOLOGIN;
+        RAISE NOTICE '{APP_ROLE} is still used outside this database: kept, without login';
+    ELSE
+        DROP ROLE {APP_ROLE};
+    END IF;
+END
+$$;
+"""
+
+
 def downgrade() -> None:
-    # DROP OWNED revokes its rights and default privileges in this database (it owns
-    # nothing), so the role can then be dropped.
-    op.execute(f"DROP OWNED BY {APP_ROLE}")
-    op.execute(f"DROP ROLE {APP_ROLE}")
+    op.get_bind().connection.dbapi_connection.cursor().execute(DOWNGRADE)

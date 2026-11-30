@@ -319,26 +319,41 @@ for proxy in ("http://proxy:3128", "http://someone:scan@proxy:3128"):
 print(json.dumps(out))
 """
 REFUSAL_FILE = """
-import json
-with open("/app/proxy-log/refused.jsonl") as f:
-    print(json.dumps([json.loads(line) for line in f]))
+import json, os
+path = "/app/proxy-log/refused.jsonl"
+with open(path) as f:
+    lines = [json.loads(line) for line in f]
+print(json.dumps({"lines": lines, "group_writable": os.access(path, os.W_OK)}))
 """
 
 
 def test_sec_ssrf_01_every_proxy_refusal_names_its_scan(stack):
     """Task 4.8: a request without a scan's user name gets 407 and is not served; every
-    refusal the proxy logged is also in the refusal file the workers read (read-only),
+    refusal the proxy logged is also in the refusal file the workers read (and empty),
     under the user name of the scan that made it."""
     assert stack.python("browser", NO_SCAN_NAME) == [407, 407]
     refused = {(e["url"], e["refused"]) for e in stack.proxy_log() if e["refused"] != "-"}
-    in_file = stack.python("worker", REFUSAL_FILE)
+    seen = stack.python("worker", REFUSAL_FILE)
+    in_file = seen["lines"]
     assert refused and {(e["url"], e["refused"]) for e in in_file} == refused
     assert all(re.fullmatch(r"scan-[0-9a-f]{32}", e["user"]) for e in in_file)
     ours = {e["url"] for e in in_file if e["user"] == PROXY_USER}
     assert {"http://127.0.0.1/", "10.0.0.1:443"} <= ours  # from the test above
-    done = stack.compose("exec", "-T", "worker", "python", "-c",
-                         "open('/app/proxy-log/x', 'w')", check=False)  # fmt: skip
-    assert done.returncode != 0  # the workers only read it
+    assert seen["group_writable"]  # a worker may empty it (entrypoint, umask 007)
+    # Emptied under Squid, which appends (O_APPEND): the next refusal starts at byte 0.
+    stack.compose("exec", "-T", "worker", "python", "-c",
+                  "import os; os.truncate('/app/proxy-log/refused.jsonl', 0)")  # fmt: skip
+    assert stack.python("browser", NO_SCAN_NAME) == [407, 407]  # not refusals: no line
+    stack.python("browser", f"""
+        import urllib.error, urllib.request
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({{"http": "{PROXY_URL}"}}))
+        try:
+            opener.open("http://127.0.0.1/", timeout=10)
+        except urllib.error.HTTPError:
+            print("null")
+        """)  # fmt: skip
+    after = stack.python("worker", REFUSAL_FILE)["lines"]
+    assert [(e["url"], e["user"]) for e in after] == [("http://127.0.0.1/", PROXY_USER)]
 
 
 def test_sec_abuse_02_proxy_and_browser_publish_no_port(stack):

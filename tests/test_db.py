@@ -267,3 +267,49 @@ def test_migration_0003_keeps_existing_rows(postgres_url, app_db_url):
 def roles(url):
     with create_engine(url).connect() as c:
         return set(c.execute(text("SELECT rolname FROM pg_roles")).scalars())
+
+
+def run_owner(url, *statements):
+    engine = create_engine(url, isolation_level="AUTOCOMMIT")  # CREATE DATABASE needs it
+    try:
+        with engine.connect() as c:
+            for statement in statements:
+                c.execute(text(statement))
+    finally:
+        engine.dispose()
+
+
+def test_migration_0003_strips_memberships_and_keeps_a_role_used_elsewhere(
+    postgres_url, app_db_url
+):
+    """An existing dpdp_app that is a member of a strong role loses that membership
+    (NOINHERIT would still allow SET ROLE); a downgrade keeps the role, without login,
+    while another database still grants it something, and drops it once nothing does."""
+    db.downgrade(postgres_url, "0002")
+    run_owner(postgres_url, "CREATE ROLE dpdp_app LOGIN", "CREATE ROLE strong",
+              "GRANT strong TO dpdp_app")  # fmt: skip
+    db.upgrade(postgres_url)
+    with create_engine(postgres_url).connect() as c:
+        member = c.execute(text("SELECT count(*) FROM pg_auth_members"
+                                " WHERE member = 'dpdp_app'::regrole")).scalar()  # fmt: skip
+    assert member == 0
+    run_owner(postgres_url, "DROP ROLE strong", "DROP DATABASE IF EXISTS dpdp_other",
+              "CREATE DATABASE dpdp_other")  # fmt: skip
+    from sqlalchemy.engine import make_url
+
+    other = make_url(postgres_url).set(database="dpdp_other")
+    # A right inside the other database: DROP OWNED here cannot take it away.
+    run_owner(other.render_as_string(hide_password=False),
+              "CREATE TABLE t (a int)", "GRANT SELECT ON t TO dpdp_app")  # fmt: skip
+    try:
+        db.downgrade(postgres_url, "0002")
+        with create_engine(postgres_url).connect() as c:
+            login = c.execute(text("SELECT rolcanlogin FROM pg_roles"
+                                   " WHERE rolname = 'dpdp_app'")).scalar()  # fmt: skip
+        assert login is False  # kept, but no one can sign in with it
+    finally:
+        run_owner(postgres_url, "DROP DATABASE dpdp_other")
+    db.upgrade(postgres_url)  # back to head for the other tests (login again)
+    db.downgrade(postgres_url, "0002")
+    assert db.APP_ROLE not in roles(postgres_url)  # nothing else refers to it: dropped
+    db.upgrade(postgres_url)

@@ -10,6 +10,7 @@ database in one transaction. A worker that dies stops sending heartbeats; any wo
 puts its job back in the queue, or fails it once its attempts are used up.
 """
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -31,7 +32,7 @@ from psycopg.errors import QueryCanceled
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-from dpdp_lens.db import EVIDENCE_LOCK
+from dpdp_lens.db import EVIDENCE_LOCK, PROXY_LOG_LOCK
 
 log = logging.getLogger("dpdp_lens.worker")
 
@@ -129,21 +130,40 @@ def _endpoint(url) -> tuple | None:
         return None
 
 
-def proxy_refusals(path: Path | None, since: int, user: str) -> list[dict]:
+# The refusal log is emptied by a worker that finishes a scan when no other scan is
+# reading it, once it is over this size; the volume holds 64 MB (compose.yaml).
+ROTATE_BYTES = 4_000_000
+FULL_MARGIN = 1_000_000  # less free than this on the volume: lines may have been dropped
+
+
+def log_full(path: Path) -> bool:
+    try:
+        st = os.statvfs(path.parent)
+    except OSError:
+        return False
+    return st.f_bavail * st.f_frsize < FULL_MARGIN
+
+
+def proxy_refusals(path: Path | None, since: int, user: str) -> tuple[list[dict], str | None]:
     """This scan's refusals in the proxy's log, written after ``since``: one dict per
-    line with ``endpoint``, ``reason`` (our word) and ``kind``."""
+    line with ``endpoint``, ``reason`` (our word) and ``kind``; and why the lines may be
+    incomplete (``full``, ``rotated``), or None."""
     from dpdp_lens.collect.urlcheck import PROXY_REASONS
 
     if path is None:
-        return []
+        return [], None
     try:
         with open(path, "rb") as f:
-            f.seek(since if since <= os.fstat(f.fileno()).st_size else 0)  # 0: restarted
-            # ponytail: reads every line since the scan began, other scans' too; the
-            # volume is capped at 64 MB, so this is bounded. Per-scan files if it is slow.
+            size = os.fstat(f.fileno()).st_size
+            gap = "rotated" if size < since else None  # emptied under us: lines lost
+            f.seek(since if size >= since else 0)
+            # ponytail: reads every line since the scan began, other scans' too; bounded
+            # by the volume (64 MB) and by rotation (ROTATE_BYTES).
             lines = f.read().splitlines()
     except OSError:
-        return []
+        return [], None
+    if log_full(path):
+        gap = "full"
     out = []
     for line in lines:
         try:
@@ -158,7 +178,7 @@ def proxy_refusals(path: Path | None, since: int, user: str) -> list[dict]:
             })  # fmt: skip
         except (ValueError, TypeError, KeyError):
             continue  # a line cut short, or not ours
-    return out
+    return out, gap
 
 
 def site_host(url: str) -> str:
@@ -453,12 +473,12 @@ class Worker:
 
     def process(self, job: Job):
         out = Path(tempfile.mkdtemp(prefix=f"scan-{job.id}-", dir=self.root))
-        job.refusals_from = log_size(refusals_path())
         try:
-            try:
-                self._execute(job, out)
-            finally:  # before the scan's outcome is stored, so a reader sees both
-                self._audit_blocked(job, out)
+            with self._reading_refusal_log(job):
+                try:
+                    self._execute(job, out)
+                finally:  # before the scan's outcome is stored, so a reader sees both
+                    self._audit_blocked(job, out)
             with self.engine.begin() as c:
                 if (
                     c.execute(LOCK_JOB, {"id": job.id, "worker": self.name}).first()
@@ -493,6 +513,35 @@ class Worker:
         finally:
             shutil.rmtree(out, ignore_errors=True)
 
+    @contextlib.contextmanager
+    def _reading_refusal_log(self, job):
+        """Hold the proxy refusal log for this scan (shared lock, from where it ends now
+        until this scan's lines are read), then empty it if it is big and no other scan
+        holds it. Its own connection: a session lock must not go back to the pool."""
+        path = refusals_path()
+        if path is None:
+            yield
+            return
+        conn = self.engine.connect()
+        try:
+            conn.execute(text("SELECT pg_advisory_lock_shared(:k)"), {"k": PROXY_LOG_LOCK})
+            conn.commit()
+            job.refusals_from = log_size(path)
+            yield
+        finally:
+            try:
+                conn.execute(text("SELECT pg_advisory_unlock_all()"))
+                if log_size(path) > ROTATE_BYTES and conn.execute(
+                    text("SELECT pg_try_advisory_lock(:k)"), {"k": PROXY_LOG_LOCK}
+                ).scalar():
+                    os.truncate(path, 0)  # Squid appends (O_APPEND): it goes on at 0
+                    log.info("worker %s: proxy refusal log emptied", self.name)
+            except Exception:
+                log.exception("worker %s: proxy refusal log not emptied", self.name)
+            finally:
+                conn.invalidate()  # closed, not pooled: its locks go with it
+                conn.close()
+
     def _audit_blocked(self, job, out: Path):
         """One ``request-blocked`` audit row per request the scan refused as request
         forgery (task 2.6), whatever the scan's outcome. Own small transaction.
@@ -519,9 +568,11 @@ class Worker:
                         seen.add(_endpoint(record.get("url")))
             except (ValueError, TypeError, AttributeError):
                 continue  # e.g. a line cut short when the scan was killed
-        logged = proxy_refusals(
+        logged, gap = proxy_refusals(
             refusals_path(), job.refusals_from, proxy_user(job.scan_id)
         )
+        if gap:
+            log.error("worker %s: job %s: proxy refusal log %s", self.name, job.id, gap)
         written = set()  # one row per endpoint and reason, however often it was asked
         for entry in logged:
             key = (entry["endpoint"], entry["reason"])
@@ -529,7 +580,7 @@ class Worker:
                 continue
             written.add(key)
             rows.append({"stage": "proxy", "kind": entry["kind"], "reason": entry["reason"]})
-        if not rows:
+        if not rows and not gap:
             return
         try:
             with self.engine.begin() as c:
@@ -540,6 +591,9 @@ class Worker:
                     audit_log.record(
                         c, "request-blocked", actor=owner, target=job.scan_id, **detail
                     )
+                if gap:  # never silent: the scan says its proxy refusals may be partial
+                    audit_log.record(c, "proxy-log-incomplete", actor=owner,
+                                     target=job.scan_id, reason=gap)  # fmt: skip
         except Exception:  # the job's own outcome is already settled
             log.exception(
                 "worker %s: job %s: audit rows not written", self.name, job.id

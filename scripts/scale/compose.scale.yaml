@@ -1,0 +1,21 @@
+# Scalability run (task 4.4), on top of compose.yaml and tests/sandbox/compose.test.yaml:
+# the same isolated stack (no route out, no host port, no private data), with the "internet"
+# replaced by every fake site and tracker host, all at one address.
+services:
+  proxy:
+    volumes: !override
+      - ./deploy/squid/squid.conf:/etc/squid/squid.conf:ro
+      - ./scripts/scale/local.conf:/etc/squid/local.conf:ro
+  fakesite:
+    command: ["python", "/scale/origin.py"]
+    volumes: !override
+      - ./tests/fakesites:/fakesites:ro
+      - ./scripts/scale:/scale:ro
+    networks:
+      fakeweb:
+        ipv4_address: ${DPDP_SANDBOX_SITE_IP:?}
+        aliases: !reset []
+  testdns:
+    environment:
+      DPDP_SCALE_NAMES: ${DPDP_SCALE_NAMES:?}
+    command: ["sh", "-c", "exec python /sandbox/fakedns.py 53 $$DPDP_SCALE_NAMES"]

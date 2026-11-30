@@ -14,10 +14,13 @@ MODEL = """
 | T3 | C | T | A8 | B3 | c | w | SEC-QUEUE-01 | 1.1 |
 | T4 | D | D | A9 | B3 | c | w | SEC-EVID-04 | 4.9 |
 | T5 | E | D | A9 | B3 | c | w | SEC-SCAN-01 | 1.3 |
+| T6 | F | D | A9 | B3 | c | w | a test still to be named | 1.3 |
+| T7 | G | D | A9 | B3 | c | w | none possible | 1.3 |
 <!-- leftover-tests -->
 | Test | Why |
 |---|---|
 | SEC-EVID-04 | built by task 4.9 |
+| T7 | not testable |
 <!-- leftover-tests -->
 """
 JUNIT = """<testsuites><testsuite>
@@ -44,7 +47,7 @@ def test_status_from_a_run(tmp_path):
     status = {line.split("|")[1].strip(): line.split("|")[3].strip()
               for line in table.splitlines() if line.startswith("| T")}  # fmt: skip
     assert status == {"T1": "pass", "T2": "pass", "T3": "FAILED", "T4": "leftover risk",
-                      "T5": "SKIPPED"}  # fmt: skip
+                      "T5": "SKIPPED", "T6": "NO TEST ID", "T7": "leftover risk"}  # fmt: skip
     assert not ok
 
 
@@ -53,4 +56,5 @@ def test_the_real_threat_model_parses():
     rows = report.threat_rows(text)
     assert [r["id"] for r in rows] == [f"T{n}" for n in range(1, len(rows) + 1)]
     assert len(rows) >= 68 and all(r["tests"] for r in rows)
-    assert set(report.leftovers(text)) <= {s for r in rows for s in r["tests"]}
+    named = {s for r in rows for s in r["tests"]} | {r["id"] for r in rows}
+    assert set(report.leftovers(text)) <= named

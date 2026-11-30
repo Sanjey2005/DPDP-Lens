@@ -15,6 +15,7 @@ Nothing in the table is typed by hand. Docs: docs/how-it-works/security-report.m
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -30,6 +31,7 @@ JUNIT = ROOT / "results" / "raw" / "security-junit.xml"  # git-ignored, like all
 
 SEC_ID = re.compile(r"SEC-([A-Z]+)-(\d\d)")
 ROW = re.compile(r"^\|\s*(T\d+)\s*\|(.*)$")
+ROW_ID = re.compile(r"T\d+")
 NAME_IDS = re.compile(r"sec_([a-z]+)((?:_(?:and_|to_)?\d\d)+)")
 
 
@@ -54,20 +56,23 @@ def threat_rows(text: str) -> list[dict]:
     for line in text.splitlines():
         if m := ROW.match(line):
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) < 9:  # a T-number in another table (section 5's), not a row
+                continue
             rows.append({"id": m.group(1), "threat": cells[1],
                          "tests": sorted({f"SEC-{a}-{n}" for a, n in SEC_ID.findall(cells[7])})})  # fmt: skip
     return rows
 
 
 def leftovers(text: str) -> dict[str, str]:
-    """Section 5's table of test IDs with no test of their own: ID -> why."""
+    """Section 5's table of test IDs with no test of their own: ID -> why. A row number
+    (``T12``) there excuses a row whose Test column names no ID."""
     part = text.split("<!-- leftover-tests -->")
     if len(part) < 3:
         return {}
     out = {}
     for line in part[1].splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) >= 2 and SEC_ID.fullmatch(cells[0]):
+        if len(cells) >= 2 and (SEC_ID.fullmatch(cells[0]) or ROW_ID.fullmatch(cells[0])):
             out[cells[0]] = cells[1]
     return out
 
@@ -90,6 +95,10 @@ def results(junit: Path) -> dict[str, list[tuple[str, str]]]:
 
 
 def status(row: dict, by_id: dict, left: dict) -> tuple[str, list[str]]:
+    if not row["tests"]:  # a row with nothing to prove it is never a pass
+        if row["id"] in left:
+            return "leftover risk", [f"no test ID: leftover risk ({left[row['id']]})"]
+        return "NO TEST ID", ["the Test column names no SEC- ID"]
     notes, states = [], []
     for sec in row["tests"]:
         runs = by_id.get(sec, [])
@@ -148,18 +157,28 @@ def main(argv=None) -> int:
     ap.add_argument("--junit", type=Path, help="read this JUnit XML instead of running")
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args(argv)
-    junit = args.junit
+    junit, run_ok = args.junit, True
     if junit is None:
         junit = JUNIT
         junit.parent.mkdir(parents=True, exist_ok=True)
-        # The run's own exit code is not trusted alone: the table says what failed.
-        subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                        "-k", "test_sec_", f"--junitxml={junit}"], cwd=ROOT, check=False)  # fmt: skip
+        junit.unlink(missing_ok=True)  # never a table from an older run
+        # The security tests, the check that the threat model parses, and the supply-chain
+        # runs (network and docker) that a plain pytest skips.
+        env = {**os.environ, "DPDP_SUPPLY_CHAIN_TESTS": "1"}
+        run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                              "-k", "test_sec_ or test_the_real_threat_model_parses",
+                              f"--junitxml={junit}"], cwd=ROOT, env=env, check=False)  # fmt: skip
+        run_ok = run.returncode == 0
+        if not junit.is_file():
+            print(f"pytest wrote no {junit.name} (exit {run.returncode})", file=sys.stderr)
+            return 1
     table, ok = build(junit, MODEL.read_text("utf-8"))
     args.out.write_text(table, "utf-8")
     print(table.split("| Row |")[0].strip())
     print(f"written: {args.out.relative_to(ROOT) if args.out.is_relative_to(ROOT) else args.out}")
-    return 0 if ok else 1
+    if not run_ok:
+        print("pytest failed: see its output above", file=sys.stderr)
+    return 0 if ok and run_ok else 1
 
 
 if __name__ == "__main__":

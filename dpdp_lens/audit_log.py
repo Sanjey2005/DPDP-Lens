@@ -29,13 +29,20 @@ ACTIONS = frozenset(
         # scan's owner; target: the scan id; detail: reason, stage (collector or proxy;
         # the API's own refusals are scan-refused), kind (navigation, redirect, websocket,
         # subresource, robots, or tunnel: a CONNECT seen only in the proxy's log, task 4.8)
-    # and address_type (when known).
+        # and address_type (when known).
         "request-blocked",
+        # The proxy's refusal log may lack some of this scan's refusals (task 4.8): its
+        # volume was full (detail.reason: full) or it was emptied during the scan
+        # (rotated). Actor: the scan's owner; target: the scan id.
+        "proxy-log-incomplete",
         "not-found",  # not the user's scan, or no such scan or file; detail.route
         "report-viewed",  # target: the scan id
         "report-refused",  # the report is not ready yet; detail.reason: not-ready
         "evidence-viewed",  # target: the scan id; detail.name: the evidence file name
-        "purge",  # detail.scope: scan (target: its id) or evidence (detail.rows, .files)
+        # detail.scope: scan (target: its id) or evidence (detail.rows, .files; with
+        # --older-than also .older_than_days and .scans, the old scans unlinked), or
+        # evidence with .files_failed (paths) when files could not be deleted
+        "purge",
         "purge-refused",  # the scan or its job is running; detail.reason: running
     }
 )

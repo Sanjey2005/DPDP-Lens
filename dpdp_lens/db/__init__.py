@@ -15,6 +15,9 @@ MIGRATIONS = Path(__file__).parent / "migrations"
 # Advisory lock key for evidence files: a worker storing evidence holds it shared (until
 # its transaction commits), `dpdp purge` holds it exclusive. Any fixed number works.
 EVIDENCE_LOCK = 0x44504450  # "DPDP"
+# The proxy's refusal log (task 4.8): every scan that reads it holds this shared; the
+# worker that empties it takes it exclusive, so no running scan loses its lines.
+PROXY_LOG_LOCK = 0x50524F58  # "PROX"
 # The app's own account (migration 0003): insert-only on the audit log, owns nothing.
 APP_ROLE = "dpdp_app"
 

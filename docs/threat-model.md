@@ -183,7 +183,7 @@ The scanned site controls its title, cookie names, URLs, script names, policy te
 | T50 | A key pasted into code or a commit message | I | A4 | B7 | Secret scan (gitleaks) over the whole history | CI | SEC-SECRET-02 | 4.9 |
 | T51 | The Groq key reaches the browser container, logs, or error pages | I | A4, A10 | B3, B7 | Key read from `.env` by the worker only; not passed to the browser container; redacted in logs | compose env, model client | SEC-SECRET-03: the browser container's environment has no key; a forced error page and the logs do not contain the test key | 2.5, 3.7 |
 | T52 | CI has a secret or too many rights; a tampered third-party action runs in CI | E, T | A4 | B7 | CI holds no Groq key (tests use a fake server); `permissions: contents: read` by default; actions pinned by commit hash (today `actions/checkout@v4` is pinned by tag only) | CI workflow | SEC-SECRET-04: a check that every `uses:` is pinned by hash and no workflow sets write permissions except the Pages job | 4.9, 5.1 |
-| T53 | A dependency with a known vulnerability | T, E | A9 | B7 | Locked dependencies (`uv.lock`), `pip-audit` in the one check command | CI | SEC-SECRET-05 | 4.9 |
+| T53 | A dependency with a known vulnerability | T, E | A9 | B7 | Locked dependencies (`uv.lock`), `uv audit` against the OSV database in `make checks` and CI; an accepted finding needs a written reason | CI | SEC-SECRET-05 | 4.9 |
 | T54 | More than public policy text is sent to the hosted model | I | A3, A7 | B6 | The model client accepts only a policy-text object, never evidence or cookies; every reply stored with the model name | model client | SEC-LLM-02: a test with a fake server records exactly what was sent and finds only policy text | 3.7 |
 | T55 | Groq quota exhausted or several keys used to get past limits | D | A10 | B6 | One key; daily token budget; on rate limit the run pauses, and a live scan falls back to patterns mode and says so | model client | SEC-LLM-03: the 3.7 fake-server test (pause and resume; fallback) | 3.7 |
 
@@ -299,7 +299,7 @@ Threats where the control in scope reduces the risk but does not remove it. Task
 | Hostile or illegal content | A user could point the scanner at a page with illegal content, and a screenshot would be stored. | Invite-only, every scan tied to a user, screenshots never public, evidence purged. |
 | Free tunnel (if 5.3 runs on the laptop) | Some tunnel services end HTTPS on their own servers, so they can see sign-in traffic. | Stated in the report. The cloud server (5.2), if obtained, removes it. |
 | Groq | Policy text leaves our machine. | It is public text. The local Ollama path avoids it entirely. |
-| T17, T10: proxy refusals and their scan (4.8) | The proxy user name is a label, not a secret: a taken-over browser could send another running scan's name and add refusal rows to that scan (fixed reasons only, never a URL). Refusal lines written after a worker reads the log (a request still in flight at the scan's end) are not imported. The refusal file lives in a 64 MB in-memory volume: a page that floods refusals for long enough fills it, and later refusals are then in the proxy's standard output only until the stack restarts. | The names are random per scan and only the browser of a running scan sees them; the rows carry only our fixed words. The scan limits (8 pages, 5 minutes, 10 scans a day per invited user) bound a flood; the proxy keeps working (`on-error=drop`). |
+| T17, T10: proxy refusals and their scan (4.8) | The proxy user name is a label, not a secret: it is `scan-` plus the scan's id, so a taken-over browser that learns another running scan's name could add refusal rows to that scan (our fixed reasons only, never a URL). Refusal lines written after a worker has read the log (a request still in flight at the scan's end) are not imported. If one scan floods refusals faster than the log is emptied, the 64 MB in-memory volume fills and Squid drops new lines. | Being derived from the id is harmless: the name grants nothing (any well-formed name is accepted, and it reaches no data), scan ids are random UUIDs that only their owner and the scan's own browser see, and a forged row can only say "refused". A full log is never silent: every scan that may have lost lines gets a `proxy-log-incomplete` audit row (reason `full`, or `rotated` if the log was emptied under it), and the worker that finishes when no scan is reading empties the log once it passes 4 MB, so it recovers by itself. The proxy keeps working (`on-error=drop`). |
 | T5, T37: the proxy's standard output log | Docker keeps it with no size limit, so a page that makes many requests grows it on the host's disk. | The same scan limits bound it; set a size limit on Docker's log driver when the stack goes online (5.3). |
 | T19: text that reorders itself (4.8 review) | Bidi and zero-width characters are now shown as `[U+202E]` and so on in every page we render; a submitted URL with them is still accepted (only its owner sees it). | It can only confuse its own submitter; no script can run. |
 | T35 (4.8 review) | No `Strict-Transport-Security` header yet; a first visit over plain HTTP could be downgraded once online. | The app is not online before 5.3, which must add HSTS at its HTTPS front. |
@@ -307,15 +307,12 @@ Threats where the control in scope reduces the risk but does not remove it. Task
 
 ### Test IDs without a test of their own
 
-`make security-report` reads this table: an ID listed here and with no test shows as "leftover risk" with the reason; once a test with the ID in its name exists and passes, the row shows "pass" and the line here can go.
+`make security-report` reads this table: an ID listed here and with no test shows as "leftover risk" with the reason; once a test with the ID in its name exists and passes, the row shows "pass" and the line here can go. A row whose Test column names no ID at all fails the report unless its row number (`T12`) is listed here.
 
 <!-- leftover-tests -->
 | Test | Why there is no test yet |
 |---|---|
-| SEC-EVID-04 | `dpdp purge` by retention period is task 4.9's (not merged when 4.8 was built) |
 | SEC-EVID-05 | the check is not built: evidence hashes are checked when a file is stored, not when it is read, and re-running verdicts on saved evidence is task 4.3 |
-| SEC-SECRET-02 | the secret scan (gitleaks) is task 4.9's |
-| SEC-SECRET-05 | the dependency audit (pip-audit) is task 4.9's |
 | SEC-ABUSE-04 | not built: no request body size limit or per-account request rate limit in the API; needed before 5.3 puts it online (at the HTTPS front or in the app) |
 | SEC-NAMES-03 | the publishing job of task 5.1 does not exist yet |
 <!-- leftover-tests -->

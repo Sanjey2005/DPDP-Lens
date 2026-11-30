@@ -16,6 +16,7 @@ def forbidden(paths):
             s == "data/sites.csv"
             or any(s == d or s.startswith(d + "/") for d in FORBIDDEN_DIRS)
             or (pp.name.startswith(".env") and pp.name != ".env.example")
+            or pp.name == "groq_keys.txt"
             or pp.suffix in (".apk", ".onnx")
             or (len(pp.parts) == 1 and pp.suffix == ".pdf")
         ):
@@ -36,6 +37,7 @@ def test_sec_secret_01_forbidden_flags_bad_paths():
         ".cache/models/x/tokenizer.json",
         "dpdp_lens/model.onnx",
         "proposal.pdf",
+        "groq_keys.txt",
     ]
     assert forbidden(bad) == bad
 

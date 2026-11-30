@@ -581,3 +581,58 @@ def test_sec_queue_06_two_users_one_site_scans_wait_their_turn(dburl, tmp_path):
     assert {str(r["scan_id"]) for r in rows} == {mine, theirs}
     assert all(r["status"] == "done" for r in rows)
     assert (rows[1]["started_at"] - rows[0]["finished_at"]).total_seconds() >= 3
+
+
+def _proxy_log_rows(dburl, scan, action):
+    return [r["detail"] for r in sql(dburl, "SELECT detail FROM audit_log WHERE action = :a"
+                                     " AND target = :s ORDER BY id", a=action, s=scan)]  # fmt: skip
+
+
+def test_sec_ssrf_08_the_refusal_log_is_emptied_only_when_no_scan_reads_it(
+    dburl, tmp_path, monkeypatch
+):
+    """Review of 4.8: the 64 MB log must not fill for good. Over ROTATE_BYTES, the worker
+    that finishes empties it, but not while another scan holds it (shared lock)."""
+    from dpdp_lens import worker as worker_module
+    from dpdp_lens.db import PROXY_LOG_LOCK
+
+    log = tmp_path / "refused.jsonl"
+    log.write_text("")
+    monkeypatch.setenv("DPDP_PROXY_REFUSALS", str(log))
+    monkeypatch.setattr(worker_module, "ROTATE_BYTES", 10)
+    w = Worker(dburl, tmp_path / "root", scan=worker_stubs.proxy_log_scan, **FAST)
+    held = create_engine(dburl)
+    with held.connect() as other:  # another worker's scan is reading the log
+        other.execute(text("SELECT pg_advisory_lock_shared(:k)"), {"k": PROXY_LOG_LOCK})
+        [first] = add_scans(dburl, ["https://one.test/"], max_attempts=1)
+        assert w.run_once()
+        assert log.stat().st_size > 10  # kept: the other scan still needs its lines
+        other.execute(text("SELECT pg_advisory_unlock_all()"))
+    held.dispose()
+    [second] = add_scans(dburl, ["https://two.test/"], max_attempts=1)
+    assert w.run_once()
+    assert log.stat().st_size == 0  # nobody else reading: emptied
+    for scan in (first, second):  # each scan's own rows were read first
+        assert {"stage": "proxy", "kind": "tunnel", "reason": "private-address"} in (
+            _proxy_log_rows(dburl, scan, "request-blocked"))  # fmt: skip
+        assert _proxy_log_rows(dburl, scan, "proxy-log-incomplete") == []
+
+
+def test_sec_ssrf_08_a_scan_that_may_have_lost_refusals_says_so(
+    dburl, tmp_path, monkeypatch
+):
+    """Never silent: a full log (Squid drops lines) or one emptied during the scan gives
+    the scan a proxy-log-incomplete row."""
+    from dpdp_lens import worker as worker_module
+
+    log = tmp_path / "refused.jsonl"
+    log.write_text('{"user": "scan-00", "refused": "-"}\n')
+    monkeypatch.setenv("DPDP_PROXY_REFUSALS", str(log))
+    [emptied] = add_scans(dburl, ["https://emptied.test/"], max_attempts=1)
+    Worker(dburl, tmp_path / "r1", scan=worker_stubs.emptied_log_scan, **FAST).run_once()
+    assert _proxy_log_rows(dburl, emptied, "proxy-log-incomplete") == [{"reason": "rotated"}]
+    monkeypatch.setattr(worker_module, "log_full", lambda path: True)
+    [full] = add_scans(dburl, ["https://full.test/"], max_attempts=1)
+    Worker(dburl, tmp_path / "r2", scan=worker_stubs.proxy_log_scan, **FAST).run_once()
+    assert _proxy_log_rows(dburl, full, "proxy-log-incomplete") == [{"reason": "full"}]
+    assert len(_proxy_log_rows(dburl, full, "request-blocked")) == 3  # what was there

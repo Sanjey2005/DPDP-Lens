@@ -97,15 +97,15 @@ services:
       # scan's into audit rows (docs/how-it-works/sandbox.md).
       DPDP_PROXY_REFUSALS: /app/proxy-log/refused.jsonl
     init: true  # reaps the Playwright driver's child processes
-    # Squid's group (its image's _daemon_ user): to read the proxy's refusal log, which
-    # Squid writes readable by its group only. Read-only mount as well.
+    # Squid's group (its image's _daemon_ user): to read the proxy's refusal log and to
+    # empty it when it is big (the proxy makes it group-writable at start).
     group_add: ["584792"]
     # SIGTERM: the worker gives its job back and exits; the grace covers that.
     stop_grace_period: 30s
     restart: unless-stopped
     volumes:
       - evidence:/app/evidence
-      - proxy-log:/app/proxy-log:ro
+      - proxy-log:/app/proxy-log  # read, and emptied when big (worker.py)
       - *deny-list
       - type: bind  # the sample's tags (K2); stays on the host, out of the image
         source: ./data/sites.csv
@@ -154,7 +154,11 @@ services:
   # addresses, and every port but 80 and 443. Its port is published on localhost only.
   proxy:
     image: ubuntu/squid:7.2-26.04_stable
-    entrypoint: ["/usr/sbin/squid-gnutls", "-N", "-f", "/etc/squid/squid.conf"]
+    # The refusal log is made first, by the shell, group-writable (umask 007): Squid would
+    # create it 0640 and keeps the mode of a file that exists. The workers, in Squid's
+    # group, empty it when it is big (worker.py). Shell built-ins only: the image has no
+    # coreutils.
+    entrypoint: ["sh", "-c", "umask 007 && : >> /var/log/squid/refused.jsonl && exec /usr/sbin/squid-gnutls -N -f /etc/squid/squid.conf"]
     read_only: true
     tmpfs:
       - /var/spool/squid
@@ -191,9 +195,10 @@ networks:
 volumes:
   db-data:
   evidence:
-  # The proxy's refusal log, shared with the workers (read-only there). In memory and
-  # capped: a page that floods refusals cannot fill the disk; when full, Squid drops new
-  # lines and those refusals are in its standard output only (sandbox.md, limits).
+  # The proxy's refusal log, shared with the workers. In memory and capped: a page that
+  # floods refusals cannot fill the disk. A worker empties it when it is over 4 MB and no
+  # scan is reading it; when full, Squid drops new lines and each scan that may have lost
+  # some gets a proxy-log-incomplete audit row (sandbox.md).
   proxy-log:
     driver_opts:
       type: tmpfs

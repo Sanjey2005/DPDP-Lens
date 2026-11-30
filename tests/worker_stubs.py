@@ -91,3 +91,10 @@ def serve_until_stopped(url, root, name):
     from dpdp_lens.worker import Worker
 
     Worker(url, root, name=name, scan=slow_scan, heartbeat_s=0.2, poll_s=0.1).serve()
+
+
+def emptied_log_scan(url, out, options):
+    """The proxy's refusal log is emptied while this scan runs (what the lock prevents)."""
+    import os
+
+    os.truncate(os.environ["DPDP_PROXY_REFUSALS"], 0)
