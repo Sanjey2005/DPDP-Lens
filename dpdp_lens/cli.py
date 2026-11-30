@@ -221,6 +221,28 @@ def export_static_command(args) -> int:
     return 0
 
 
+def eval_command(args) -> int:
+    from dpdp_lens import evaluation as ev
+
+    try:
+        results = ev.evaluate(Path(args.labels), Path(args.scans), args.set)
+    except (OSError, ValueError) as error:
+        print(f"cannot evaluate: {error}", file=sys.stderr)
+        return 2
+    m = results["metrics"]
+    if not m["checks"]:
+        print(f"no {args.set} labels in {args.labels}", file=sys.stderr)
+        return 1
+    for path in ev.write(results, Path(args.out)):
+        print(f"wrote {path}")
+    print(f"{m['label_set']} set ({m['note']}): {m['sites_labelled']} sites labelled, "
+          f"{m['sites_scanned']} with a saved scan; RQ3 on "
+          f"{results['rq3']['sites_all_modes']} sites with all four modes")  # fmt: skip
+    if args.set != "test":
+        print("dev numbers tune the tool; they are not accuracy: no checks.json written")
+    return 0
+
+
 def proxy_options(command):
     """--proxy, or an explicit --no-proxy: a scan never runs without one of them."""
     way = command.add_mutually_exclusive_group(required=True)
@@ -330,6 +352,19 @@ def main(argv=None):
         help="precision and recall file from dpdp eval "
         "(default: $DPDP_EVAL_RESULTS or results/eval/checks.json)",
     )
+    evaluate = commands.add_parser(
+        "eval",
+        help="score saved scans against label CSVs: precision, recall, coverage, "
+        "agreement, RQ2 and RQ3 (no fetch, no model call)",
+    )
+    evaluate.add_argument("--set", required=True, choices=("dev", "test"),
+                          help="label set; dev and test are never mixed")  # fmt: skip
+    evaluate.add_argument("--labels", default="results/raw/labels",
+                          help="folder of <labeller>.csv files")  # fmt: skip
+    evaluate.add_argument("--scans", default="evidence/scans",
+                          help="folder of saved scan folders (facts.json)")  # fmt: skip
+    evaluate.add_argument("--out", default="results/eval",
+                          help="results folder; checks.json goes here (test only)")  # fmt: skip
     args = parser.parse_args(argv)
     if args.command == "collect":
         collect_command(args)
@@ -348,6 +383,8 @@ def main(argv=None):
         purge_command(args)
     elif args.command == "serve":
         serve_command(args)
+    elif args.command == "eval":
+        return eval_command(args)
     elif args.command == "export-static":
         return export_static_command(args)
     return 0

@@ -1,0 +1,14 @@
+label_set,mode,labeller,date,domain,check_id,answer,evidence_url,evidence,found_in,notes
+test,blind,asha,2026-12-01,alpha.test,N2,yes,https://alpha.test/privacy,"We collect your name and email",policy,
+test,blind,asha,2026-12-01,beta.test,N2,no,https://beta.test/privacy,no data listed,policy,
+test,blind,asha,2026-12-01,gamma.test,N2,no,https://gamma.test/privacy,only "information you provide",policy,
+test,blind,asha,2026-12-01,delta.test,N2,yes,https://delta.test/privacy,"We collect your phone number",policy,
+test,blind,asha,2026-12-01,epsilon.test,N2,na,,,,made-up na row
+test,blind,asha,2026-12-01,zeta.test,N2,no,https://zeta.test/privacy,no data listed,policy,
+test,blind,asha,2026-12-01,eta.test,N2,no,https://eta.test/privacy,no data listed,policy,
+test,blind,asha,2026-12-01,theta.test,N2,unclear,https://theta.test/,notice not in English,policy,
+test,blind,asha,2026-12-01,alpha.test,C5,yes,https://alpha.test/signup,no box ticked,page,
+test,blind,asha,2026-12-01,beta.test,C5,yes,https://beta.test/signup,no box ticked,page,
+dev,blind,asha,2026-12-01,alpha.test,N2,no,https://alpha.test/privacy,no data listed,policy,
+dev,assisted,asha,2026-12-01,alpha.test,N2,yes,https://alpha.test/privacy,,policy,
+dev,assisted,asha,2026-12-01,beta.test,N2,,https://beta.test/privacy,,policy,tool wrong; no corrected answer

@@ -1,0 +1,8 @@
+label_set,mode,labeller,date,domain,check_id,answer,evidence_url,evidence,found_in,notes
+test,blind,ravi,2026-12-02,alpha.test,N2,yes,https://alpha.test/privacy,"We collect your name and email",policy,
+test,blind,ravi,2026-12-02,beta.test,N2,no,https://beta.test/privacy,no data listed,policy,
+test,blind,ravi,2026-12-02,gamma.test,N2,yes,https://gamma.test/privacy,"name, email",policy,
+test,blind,ravi,2026-12-02,delta.test,N2,yes,https://delta.test/privacy,"phone number",policy,
+test,blind,ravi,2026-12-02,epsilon.test,N2,na,,,,made-up na row
+test,blind,ravi,2026-12-02,alpha.test,C5,yes,https://alpha.test/signup,no box ticked,page,
+test,blind,ravi,2026-12-02,beta.test,C5,yes,https://beta.test/signup,no box ticked,page,
