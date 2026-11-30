@@ -20,7 +20,8 @@ from pathlib import Path
 # Withdrawal.text, Contact.quotes, PolicyFinding.quotes, the model's quotes).
 PAGE_TEXT_KEYS = {"quotes", "text"}
 PAGE_FILES = {".html", ".htm", ".txt"}  # saved pages: contact details allowed
-JSON_FILES = {".json"}
+# Images: their pixels cannot be read here. Every other file is read as text.
+IMAGE_FILES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".ico", ".bmp"}
 # Account tables: users.email is the account itself; the others hold only hashes.
 NOT_SCAN_DATA = {"users", "sessions", "invite_codes", "sign_in_failures", "alembic_version"}
 
@@ -105,23 +106,29 @@ def json_findings(value, where: str, path: str = "", page_text=False, parent="")
 
 
 def check_files(root: Path) -> tuple[list[Finding], int, int]:
-    """Findings in the files under ``root``, files read, files not read (images...)."""
+    """Findings in the files under ``root``, files read, files not read (images)."""
     found, read, skipped = [], 0, 0
     for f in sorted(root.rglob("*")) if root.is_dir() else []:
         if f.is_symlink() or not f.is_file():
             continue
         where, suffix = f.relative_to(root).as_posix(), f.suffix.lower()
-        if suffix not in JSON_FILES | PAGE_FILES:
-            skipped += 1  # a screenshot's pixels cannot be read here
+        if suffix in IMAGE_FILES:
+            skipped += 1
             continue
-        read += 1
+        read += 1  # ponytail: whole file in memory; evidence files are size-capped
         text = f.read_text("utf-8", errors="replace")
-        if suffix in JSON_FILES:
-            try:
-                found += set(json_findings(json.loads(text), where))
+        if suffix == ".json":
+            docs = [text]
+        elif suffix == ".jsonl":  # one JSON object per line (blocked.jsonl)
+            docs = [line for line in text.splitlines() if line.strip()]
+        else:
+            docs = []
+        try:
+            found += {x for d in docs for x in json_findings(json.loads(d), where)}
+            if docs:
                 continue
-            except ValueError:
-                pass  # not JSON after all: checked as text, with no contact allowed
+        except ValueError:
+            pass  # not JSON after all: checked as text, with no contact allowed
         page = suffix in PAGE_FILES
         found += [Finding(where, "", k) for k in sorted(text_kinds(text, page))]
     return found, read, skipped

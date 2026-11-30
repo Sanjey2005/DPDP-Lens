@@ -21,9 +21,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXCEPTIONS = ROOT / "scripts" / "audit-exceptions.txt"
-# Pinned by digest: the image is the tool, so a moved tag cannot change what runs.
+# Pinned by digest: the image is the tool, so a moved tag cannot change what runs. A
+# gitleaks on PATH is used only if it is the same version.
+GITLEAKS_VERSION = "8.30.1"
 GITLEAKS_IMAGE = (
-    "ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:"
+    f"ghcr.io/gitleaks/gitleaks:v{GITLEAKS_VERSION}@sha256:"
     "c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
 )
 NEVER_TRACKED = {"groq_keys.txt"}  # with .env*, see tests/test_repo_hygiene.py
@@ -55,11 +57,20 @@ def git(*args) -> str:
     ).stdout
 
 
+def local_gitleaks() -> bool:
+    """A gitleaks on PATH of exactly the pinned version (else the image is used)."""
+    if not shutil.which("gitleaks"):
+        return False
+    run = subprocess.run(["gitleaks", "version"], check=False, capture_output=True,
+                         text=True)  # fmt: skip
+    return run.stdout.strip().removeprefix("v") == GITLEAKS_VERSION
+
+
 def gitleaks(args: list[str], mounts: list[Path], report: Path) -> list[dict]:
     """Run gitleaks (on PATH, else its pinned image) and return its redacted findings."""
     common = ["--redact", "--no-banner", "--exit-code", "0", "-f", "json"]
     config = ["-c", str(ROOT / ".gitleaks.toml")]
-    if shutil.which("gitleaks"):
+    if local_gitleaks():
         cmd = ["gitleaks", *args, *common, *config, "-r", str(report)]
     else:
         volumes = [a for m in {ROOT, *mounts} for a in ("-v", f"{m}:{m}:ro")]

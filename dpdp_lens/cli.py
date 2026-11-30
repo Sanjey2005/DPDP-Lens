@@ -177,11 +177,39 @@ def _drop_old_links(c, days: int) -> int:
     return len({r[0] for r in gone})
 
 
+# What a purge would delete, read only: no lock is taken, so it never holds up a
+# worker. The real purge decides again under its locks, so its numbers can differ.
+DRY_RUN = """
+WITH old AS (
+    SELECT s.id FROM scans s LEFT JOIN jobs j ON j.scan_id = s.id
+    WHERE coalesce(s.finished_at, s.created_at) < now() - make_interval(days => :d)
+      AND s.status <> 'running' AND j.status IS DISTINCT FROM 'running'
+)
+SELECT (SELECT count(DISTINCT scan_id) FROM scan_evidence
+        WHERE scan_id IN (SELECT id FROM old)) AS scans,
+       array(SELECT path FROM evidence e WHERE NOT EXISTS
+             (SELECT 1 FROM scan_evidence se WHERE se.sha256 = e.sha256
+              AND se.scan_id NOT IN (SELECT id FROM old))) AS paths
+"""
+
+
+def _files_inside(root: Path, paths) -> list[Path]:
+    """The files of these evidence paths, only inside the root; a symlink is itself the
+    file (removed, never followed)."""
+    files = []
+    for path in paths:
+        f = (root / path).parent.resolve() / Path(path).name
+        if f.is_relative_to(root) and (f.is_symlink() or f.is_file()):
+            files.append(f)
+    return files
+
+
 def purge_command(args) -> int:
     """Delete evidence rows no scan links any more, then their files inside the root.
 
     ``--older-than Nd`` first unlinks the evidence of scans older than N days.
-    ``--dry-run`` does it all in a transaction that is rolled back and deletes no file.
+    ``--dry-run`` only counts, read only: no lock, no delete, no audit row.
+    Exit 1 if a file could not be deleted (its row is gone; a second audit row says so).
     """
     import os
     import re
@@ -199,14 +227,26 @@ def purge_command(args) -> int:
     root = Path(
         args.evidence_root or os.environ.get("DPDP_EVIDENCE_ROOT") or "evidence"
     ).resolve()
+    old = f" (evidence of {{}} scans older than {days} days)" if days else ""
+    engine = create_engine(db.database_url())
+    if args.dry_run:
+        with engine.connect() as c, c.begin():
+            c.execute(text("SET TRANSACTION READ ONLY"))
+            scans, paths = c.execute(text(DRY_RUN), {"d": days}).one()
+        engine.dispose()
+        files = _files_inside(root, paths)
+        print(f"would purge {len(paths)} unlinked evidence rows and {len(files)} files"
+              + old.format(scans))  # fmt: skip
+        return 0
     lock = {"k": db.EVIDENCE_LOCK}
-    with create_engine(db.database_url()).connect() as c:
+    failed = []
+    with engine.connect() as c:
         # Exclusive for the whole purge: delete, commit and file removal. A worker storing
         # evidence holds the shared lock, so the two never interleave (queue.md).
         c.execute(text("SELECT pg_advisory_lock(:k)"), lock)
         c.commit()
         try:
-            with c.begin() as tx:
+            with c.begin():
                 scans = _drop_old_links(c, days) if days else 0
                 # A link added meanwhile makes this DELETE fail on the foreign key.
                 paths = c.execute(
@@ -215,32 +255,33 @@ def purge_command(args) -> int:
                         " (SELECT 1 FROM scan_evidence se WHERE se.sha256 = e.sha256)"
                         " RETURNING path"
                     )
-                ).all()
-                files = []
-                for (path,) in paths:
-                    # The file itself (a symlink is removed, never followed), only
-                    # inside the root.
-                    f = (root / path).parent.resolve() / Path(path).name
-                    if f.is_relative_to(root) and (f.is_symlink() or f.is_file()):
-                        files.append(f)
+                ).scalars().all()
+                files = _files_inside(root, paths)
                 age = {"older_than_days": days, "scans": scans} if days else {}
                 audit_log.record(
                     c, "purge", scope="evidence", rows=len(paths), files=len(files),
                     **age,
                 )  # fmt: skip
-                if args.dry_run:
-                    tx.rollback()
             # Files go only after the commit, so a failed purge never loses a file it
             # still needs.
-            for f in [] if args.dry_run else files:
-                f.unlink(missing_ok=True)
+            for f in files:
+                try:
+                    f.unlink(missing_ok=True)
+                except OSError:
+                    failed.append(f.relative_to(root).as_posix())
+            if failed:  # the row above counted them; this one says which stayed
+                with c.begin():
+                    audit_log.record(c, "purge", scope="evidence", files_failed=failed)
         finally:
             c.execute(text("SELECT pg_advisory_unlock(:k)"), lock)
             c.commit()
-    old = f" (evidence of {scans} scans older than {days} days)" if days else ""
-    verb = "would purge" if args.dry_run else "purged"
-    print(f"{verb} {len(paths)} unlinked evidence rows and {len(files)} files{old}")
-    return 0
+    engine.dispose()
+    print(f"purged {len(paths)} unlinked evidence rows and "
+          f"{len(files) - len(failed)} files" + old.format(scans))  # fmt: skip
+    for path in failed:  # an evidence path (a sha256 name), never its content
+        print(f"could not delete {path} (its row is gone: remove it by hand)",
+              file=sys.stderr)  # fmt: skip
+    return 1 if failed else 0
 
 
 def check_evidence_command(args) -> int:

@@ -18,7 +18,7 @@ secret-scan:
 evidence-check:
 	$(UV_RUN) dpdp check-evidence
 
-# What purge-old would delete, rolled back: nothing goes. Needs the database.
+# What purge-old would delete: a read-only count, no locks, never fails. Needs the database.
 retention-check:
 	@$(UV_RUN) sh -c 'if [ -n "$$DPDP_DATABASE_URL" ]; \
 	  then dpdp purge --older-than $(RETAIN) --dry-run; \

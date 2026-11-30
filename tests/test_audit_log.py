@@ -425,3 +425,27 @@ def test_purge_older_than_skips_a_scan_someone_holds(app, postgres_url, monkeypa
         tx.rollback()
     assert sql(app, "SELECT count(*) FROM scan_evidence")[0][0] == 1
     assert main(["purge", "--older-than", "5days"]) == 2  # days only, e.g. 5d
+
+
+def test_purge_counts_only_files_it_deleted(app, postgres_url, monkeypatch, capsys):
+    a = sign_up(app, "a@example.test")
+    scan = submit(a).json()["id"]
+    add_evidence(app, scan, "8" * 64, "x.png", "stuck/x.png")
+    add_evidence(app, scan, "9" * 64, "y.png", "y.png")
+    a.delete(f"/api/scans/{scan}")
+    monkeypatch.setenv("DPDP_DATABASE_URL", postgres_url)
+    root = app.state.evidence_root
+    assert main(["purge", "--evidence-root", str(root), "--dry-run"]) == 0
+    assert "would purge 2 unlinked evidence rows and 2 files" in capsys.readouterr().out
+    (root / "stuck").chmod(0o500)  # the file cannot be removed
+    try:
+        assert main(["purge", "--evidence-root", str(root)]) == 1
+    finally:
+        (root / "stuck").chmod(0o700)
+    out, err = capsys.readouterr()
+    assert "purged 2 unlinked evidence rows and 1 files" in out
+    assert "could not delete stuck/x.png" in err
+    assert [r["detail"] for r in log(app, "purge")][1:] == [
+        {"scope": "evidence", "rows": 2, "files": 2},
+        {"scope": "evidence", "files_failed": ["stuck/x.png"]},
+    ]

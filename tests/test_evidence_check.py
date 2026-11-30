@@ -53,6 +53,9 @@ def test_planted_values_are_found_and_never_printed(tmp_path, monkeypatch, capsy
     write(tmp_path, "evidence/page.html", f"<p>Aadhaar {AADHAAR}</p>")
     write(tmp_path, "evidence/page.txt", "PAN ABCPK1234Q of the account holder")
     write(tmp_path, "broken.json", "{not json, mail ana@mail.test")
+    write(tmp_path, "blocked.jsonl", '{"reason": "deny-list"}\n'
+          '{"reason": "private-address", "note": "for ana@mail.test"}\n')  # fmt: skip
+    write(tmp_path, "notes.log", "called 9876543210")  # any other text file is read
     assert kinds(tmp_path) == {
         ("runtime.json", ".visits[].snapshots[].cookies[]", "cookie-value"),
         ("runtime.json", ".visits[].requests[].headers.Set-Cookie", "cookie-header"),
@@ -62,11 +65,13 @@ def test_planted_values_are_found_and_never_printed(tmp_path, monkeypatch, capsy
         ("evidence/page.html", "", "aadhaar"),
         ("evidence/page.txt", "", "pan"),
         ("broken.json", "", "email"),
+        ("blocked.jsonl", ".note", "email"),
+        ("notes.log", "", "phone"),
     }
     monkeypatch.delenv("DPDP_DATABASE_URL", raising=False)
     assert main(["check-evidence", "--evidence-root", str(tmp_path)]) == 1
     out = capsys.readouterr().out
-    assert "failing: 8 places" in out and "not checked" in out
+    assert "failing: 10 places" in out and "not checked" in out
     for value in ("s3cr3t", "ana.k", "9876543210", "6789", "ABCPK"):
         assert value not in out
 
