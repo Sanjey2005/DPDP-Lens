@@ -31,3 +31,13 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync
       - run: uv run pytest tests/test_sandbox.py
+  # Supply-chain checks (task 4.9): dependency audit (OSV) and secret scan (gitleaks in
+  # its pinned image). No secrets needed. The evidence check and purge run in pytest above.
+  supply-chain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the secret scan reads the whole history
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: make deps-audit secret-scan

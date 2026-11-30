@@ -34,7 +34,9 @@ ACTIONS = frozenset(
         "report-viewed",  # target: the scan id
         "report-refused",  # the report is not ready yet; detail.reason: not-ready
         "evidence-viewed",  # target: the scan id; detail.name: the evidence file name
-        "purge",  # detail.scope: scan (target: its id) or evidence (detail.rows, .files)
+        # detail.scope: scan (target: its id) or evidence (detail.rows, .files; with
+        # --older-than also .older_than_days and .scans, the old scans unlinked)
+        "purge",
         "purge-refused",  # the scan or its job is running; detail.reason: running
     }
 )

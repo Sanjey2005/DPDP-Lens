@@ -8,3 +8,4 @@ One short note per module, named `<module>.md`: what it does, why it is built th
 - [labelling.md](labelling.md): the labelling page, blind and assisted modes, labels saved to a CSV (task 3.2).
 - [rescan-compare.md](rescan-compare.md): scan again and compare two scans: fixed, still open, new (task 3.3).
 - `dashboard.md`: the study dashboard, method page and `dpdp export-static` (task 3.4).
+- [supply-chain.md](supply-chain.md): `make checks`: dependency audit, secret scan, the stored-evidence check and the retention dry run; `dpdp purge --older-than` (task 4.9).
