@@ -17,10 +17,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
+from conftest import as_owner
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from dpdp_lens import db
 from dpdp_lens.api import create_app
 from dpdp_lens.api.auth import CSRF_HEADER, create_invite
 from dpdp_lens.cli import main
@@ -70,13 +70,12 @@ def verdict(app, scan_id, check, value, cls="A", basis="our reading", scored=Tru
 
 
 @pytest.fixture
-def app(postgres_url, tmp_path, monkeypatch):
-    db.upgrade(postgres_url)
+def app(postgres_url, app_db_url, tmp_path, monkeypatch):
     monkeypatch.setenv("DPDP_DENY_LIST", str(tmp_path / "deny-list.txt"))
     monkeypatch.setenv("DPDP_SITES_CSV", str(SITES))
     monkeypatch.setenv("DPDP_EVAL_RESULTS", str(tmp_path / "no-eval-yet.json"))
-    app = create_app(postgres_url, evidence_root=str(tmp_path / "evidence"))
-    sql(app, "TRUNCATE users, evidence, sign_in_failures RESTART IDENTITY CASCADE")
+    app = create_app(app_db_url, evidence_root=str(tmp_path / "evidence"))
+    as_owner(postgres_url, "TRUNCATE users, evidence, sign_in_failures RESTART IDENTITY CASCADE")
     with app.state.engine.begin() as c:
         create_invite(c)
     sql(app, "INSERT INTO users (email, password_hash) VALUES ('o@example.test', 'x')")
@@ -227,7 +226,7 @@ def test_a_broken_precision_file_stops_the_export(seeded, tmp_path, monkeypatch,
 # --- no site names (SEC-NAMES-01) ---
 
 
-def test_no_listed_site_name_or_domain_in_the_export(request, tmp_path):
+def test_sec_names_01_no_listed_site_name_or_domain_in_the_export(request, tmp_path):
     """On the seeded export; or on a real one when DPDP_NAMES_EXPORT is set."""
     root = os.environ.get("DPDP_NAMES_EXPORT")
     if root:
@@ -248,7 +247,7 @@ def test_no_listed_site_name_or_domain_in_the_export(request, tmp_path):
     assert find_site_names(tmp_path / "live", SITES) == []
 
 
-def test_the_name_matcher_finds_every_form(tmp_path):
+def test_sec_names_01_the_name_matcher_finds_every_form(tmp_path):
     (tmp_path / "a.html").write_text("see WWW.Alpha-Bazaar.test/x")
     (tmp_path / "b.js").write_text('"https://m.bravo-cart.test"')
     (tmp_path / "c.html").write_text("<p>Golf&nbsp;\n  TIMES</p>")
@@ -275,7 +274,7 @@ def test_the_name_matcher_finds_every_form(tmp_path):
 # --- groups under 5 sites (SEC-NAMES-02) ---
 
 
-def test_a_group_of_four_is_suppressed_in_pages_and_export(seeded, tmp_path, monkeypatch,
+def test_sec_names_02_a_group_of_four_is_suppressed_in_pages_and_export(seeded, tmp_path, monkeypatch,
                                                            postgres_url):  # fmt: skip
     out = export(tmp_path, monkeypatch, postgres_url)
     live = TestClient(seeded, base_url="https://testserver").get("/dashboard/").text
@@ -295,7 +294,7 @@ def test_a_group_of_four_is_suppressed_in_pages_and_export(seeded, tmp_path, mon
                      method)  # fmt: skip
 
 
-def test_a_study_of_four_sites_shows_no_figure(
+def test_sec_names_02_a_study_of_four_sites_shows_no_figure(
     app, tmp_path, monkeypatch, postgres_url
 ):
     for host, score, n1 in NEWS:
@@ -310,7 +309,7 @@ def test_a_study_of_four_sites_shows_no_figure(
     }  # fmt: skip
 
 
-def test_a_small_sector_cannot_be_worked_out_by_subtraction(app, tmp_path, monkeypatch,
+def test_sec_names_02_a_small_sector_cannot_be_worked_out_by_subtraction(app, tmp_path, monkeypatch,
                                                             postgres_url):  # fmt: skip
     """Sectors of 10, 10 and 3 sites: hiding only the 3 would leave it as the total
     minus the two shown sectors, so one of the 10s is hidden too."""

@@ -7,10 +7,11 @@ client; nothing here touches a real website.
 import hashlib
 
 import pytest
+from conftest import as_owner
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from dpdp_lens import db, denylist
+from dpdp_lens import denylist
 from dpdp_lens.api import create_app
 from dpdp_lens.api.auth import CSRF_HEADER, PRE_COOKIE, SESSION_COOKIE, create_invite
 from dpdp_lens.cli import main
@@ -20,11 +21,10 @@ SHA = "c" * 64
 
 
 @pytest.fixture
-def app(postgres_url, tmp_path, monkeypatch):
-    db.upgrade(postgres_url)
+def app(postgres_url, app_db_url, tmp_path, monkeypatch):
     monkeypatch.setenv("DPDP_DENY_LIST", str(tmp_path / "deny-list.txt"))  # empty
-    app = create_app(postgres_url, evidence_root=str(tmp_path / "evidence"))
-    sql(app, "TRUNCATE users, evidence, sign_in_failures RESTART IDENTITY CASCADE")
+    app = create_app(app_db_url, evidence_root=str(tmp_path / "evidence"))
+    as_owner(postgres_url, "TRUNCATE users, evidence, sign_in_failures RESTART IDENTITY CASCADE")
     yield app
     app.state.engine.dispose()
 
@@ -66,7 +66,7 @@ def submit(c, url="https://a.test/"):
 # --- per-user isolation ---
 
 
-def test_user_b_cannot_read_or_list_user_a_scans(app):
+def test_sec_iso_01_and_02_user_b_cannot_read_or_list_user_a_scans(app):
     a, b = sign_up(app, "a@example.test"), sign_up(app, "b@example.test")
     scan = submit(a).json()["id"]
     root = app.state.evidence_root
@@ -100,7 +100,7 @@ def test_user_b_cannot_read_or_list_user_a_scans(app):
     assert [signed_out.get(u).status_code for u in urls] == [401, 401, 401]
 
 
-def test_evidence_never_leaves_the_evidence_root(app, tmp_path):
+def test_sec_evid_01_evidence_never_leaves_the_evidence_root(app, tmp_path):
     a = sign_up(app, "a@example.test")
     scan = submit(a).json()["id"]
     secret = tmp_path / "outside.txt"
@@ -119,7 +119,7 @@ def test_evidence_never_leaves_the_evidence_root(app, tmp_path):
     )
 
 
-def test_saved_pages_are_served_as_downloads_not_html(app):
+def test_sec_xss_04_saved_pages_are_served_as_downloads_not_html(app):
     a = sign_up(app, "a@example.test")
     scan = submit(a).json()["id"]
     root = app.state.evidence_root
@@ -130,14 +130,18 @@ def test_saved_pages_are_served_as_downloads_not_html(app):
     sql(app, "INSERT INTO scan_evidence (scan_id, name, sha256) VALUES (:s, 'p.html', :h)",
         s=scan, h=SHA)  # fmt: skip
     r = a.get(f"/api/scans/{scan}/evidence/p.html")
-    assert r.headers["content-type"] == "application/octet-stream"
-    assert r.headers["content-disposition"].startswith("attachment")
+    # Its source as text, a download named .txt, sandboxed, never framed (4.8 review).
+    assert r.headers["content-type"] == "text/plain; charset=utf-8"
+    assert r.headers["content-disposition"] == 'attachment; filename="p.html.txt"'
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in r.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
 
 
 # --- aggregates ---
 
 
-def test_aggregates_contain_nothing_from_a_private_scan(app):
+def test_sec_iso_03_aggregates_contain_nothing_from_a_private_scan(app):
     a = sign_up(app, "a@example.test")
     private = submit(a).json()["id"]
     # 5 study scans: the minimum group size for a figure (task 3.4).
@@ -166,7 +170,7 @@ def test_aggregates_contain_nothing_from_a_private_scan(app):
 # --- daily scan limit ---
 
 
-def test_a_user_over_the_daily_limit_is_refused(app):
+def test_sec_queue_01_and_sec_abuse_01_a_user_over_the_daily_limit_is_refused(app):
     a = sign_up(app, "a@example.test")
     assert sql(app, "SELECT daily_scan_limit FROM users")[0][0] == 10
     for _ in range(10):
@@ -199,7 +203,7 @@ def test_the_daily_limit_comes_before_the_dns_question(app, monkeypatch):
     assert asked == ["first.test"]
 
 
-def test_scan_url_basic_checks(app):
+def test_sec_ssrf_09_scan_url_basic_checks(app):
     a = sign_up(app, "a@example.test")
     for bad in (
         "ftp://a.test/",
@@ -245,7 +249,7 @@ def age(app, seconds):
     )
 
 
-def test_failed_sign_ins_are_slowed_then_refused_for_15_minutes(app):
+def test_sec_auth_03_failed_sign_ins_are_slowed_then_refused_for_15_minutes(app):
     sign_up(app, "a@example.test")
     c = client(app, "198.51.100.7")
     for _ in range(5):
@@ -265,7 +269,7 @@ def test_failed_sign_ins_are_slowed_then_refused_for_15_minutes(app):
     assert sign_in(c, "a@example.test", PASSWORD).status_code == 200
 
 
-def test_one_address_trying_many_accounts_is_refused(app):
+def test_sec_auth_03_one_address_trying_many_accounts_is_refused(app):
     sign_up(app, "a@example.test")
     c = client(app, "198.51.100.8")
     for n in range(10):
@@ -291,7 +295,7 @@ def test_sign_in_never_reveals_whether_an_email_exists(app):
 # --- sign-up, passwords, sessions ---
 
 
-def test_sign_up_needs_a_valid_single_use_invite(app):
+def test_sec_auth_01_and_02_sign_up_needs_a_valid_single_use_invite(app):
     code = invite(app)
     c = client(app)
     body = {"invite_code": code, "email": "Ana@example.test", "password": PASSWORD}
@@ -329,7 +333,7 @@ def test_sign_up_needs_a_valid_single_use_invite(app):
     )
 
 
-def test_session_cookie_is_hashed_flagged_and_ends_at_sign_out(app):
+def test_sec_auth_04_session_cookie_is_hashed_flagged_and_ends_at_sign_out(app):
     c = client(app)
     r = c.post("/api/sign-up", json={"invite_code": invite(app), "email": "a@example.test",
                                      "password": PASSWORD})  # fmt: skip
@@ -365,7 +369,7 @@ def test_disabled_or_expired_sessions_stop_working(app):
 # --- anti-forgery (CSRF) ---
 
 
-def test_a_forged_request_is_refused(app):
+def test_sec_auth_04_a_forged_request_is_refused(app):
     a = sign_up(app, "a@example.test")
     b = sign_up(app, "b@example.test")
     token = a.headers.pop(CSRF_HEADER)
@@ -419,7 +423,7 @@ def test_deny_list_file_rules(tmp_path):
     assert denylist.load(tmp_path / "missing.txt") == frozenset()
 
 
-def test_a_denied_site_is_refused_at_the_api(app, tmp_path):
+def test_sec_scan_10_a_denied_site_is_refused_at_the_api(app, tmp_path):
     (tmp_path / "deny-list.txt").write_text("blocked.test\n")
     a = sign_up(app, "a@example.test")
     r = submit(a, "https://WWW.Blocked.test./page")
@@ -431,9 +435,9 @@ def test_a_denied_site_is_refused_at_the_api(app, tmp_path):
 # --- command line ---
 
 
-def test_invite_create_prints_a_code_and_stores_only_its_hash(app, postgres_url,
+def test_invite_create_prints_a_code_and_stores_only_its_hash(app, app_db_url,
                                                               monkeypatch, capsys):  # fmt: skip
-    monkeypatch.setenv("DPDP_DATABASE_URL", postgres_url)
+    monkeypatch.setenv("DPDP_DATABASE_URL", app_db_url)
     main(["invite", "create"])
     code = capsys.readouterr().out.split("invite code: ")[1].split()[0]
     (stored,) = sql(app, "SELECT code_hash FROM invite_codes")[0]
@@ -442,3 +446,29 @@ def test_invite_create_prints_a_code_and_stores_only_its_hash(app, postgres_url,
     r = c.post("/api/sign-up", json={"invite_code": code, "email": "a@example.test",
                                      "password": PASSWORD})  # fmt: skip
     assert r.status_code == 201
+
+
+# --- task 4.8: rows that had no test of their own ---
+
+
+def test_sec_queue_02_one_url_per_job_and_a_length_limit(app):
+    a = sign_up(app, "a@example.test")
+    long = "https://a.test/" + "x" * 2000  # over the 2000-character limit
+    assert submit(a, long).status_code == 422
+    assert a.post("/api/scans", json={"url": ["https://a.test/", "https://b.test/"]}
+                  ).status_code == 422  # fmt: skip
+    assert submit(a, "https://a.test/" + "x" * 1900).status_code == 201
+    assert sql(app, "SELECT count(*) FROM jobs")[0][0] == 1
+    # The other bound on a job, 8 pages and 300 s, is held by the database too.
+    assert sql(app, "SELECT time_limit_seconds FROM jobs")[0][0] == 300
+
+
+def test_sec_abuse_03_scanning_needs_a_session(app):
+    c = client(app)  # anonymous, though with a valid anti-forgery token
+    assert submit(c).status_code == 401
+    scan = "00000000-0000-0000-0000-000000000001"
+    for url in ("/api/scans", f"/api/scans/{scan}", f"/api/scans/{scan}/report",
+                f"/api/scans/{scan}/evidence/x.png"):  # fmt: skip
+        assert c.get(url).status_code == 401, url
+    assert c.delete(f"/api/scans/{scan}").status_code == 401
+    assert sql(app, "SELECT count(*) FROM scans")[0][0] == 0

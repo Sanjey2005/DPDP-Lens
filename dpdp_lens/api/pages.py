@@ -48,6 +48,7 @@ templates = Jinja2Templates(
         loader=FileSystemLoader([HERE / "templates", report_page.HERE]),
         autoescape=True,  # every template, whatever its name; never |safe on site content
         undefined=StrictUndefined,
+        finalize=report_page.visible_controls,  # bidi and zero-width shown, not obeyed
     )
 )
 

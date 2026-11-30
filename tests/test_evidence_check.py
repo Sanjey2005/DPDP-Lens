@@ -43,7 +43,7 @@ def test_clean_records_and_published_contacts_pass(tmp_path):
     assert found == [] and (read, skipped) == (3, 1)
 
 
-def test_planted_values_are_found_and_never_printed(tmp_path, monkeypatch, capsys):
+def test_sec_evid_03_planted_values_are_found_and_never_printed(tmp_path, monkeypatch, capsys):
     write(tmp_path, "runtime.json", {"visits": [{
         "snapshots": [{"cookies": [COOKIE | {"value": "s3cr3t-session"}]}],
         "requests": [{"url": "https://t.test/u/ana.k@mail.test/pixel",
@@ -77,12 +77,12 @@ def test_planted_values_are_found_and_never_printed(tmp_path, monkeypatch, capsy
 
 
 @pytest.fixture
-def dburl(postgres_url, monkeypatch):
+def dburl(postgres_url, app_db_url, monkeypatch):
     db.upgrade(postgres_url)
     engine = create_engine(postgres_url)
     with engine.begin() as c:
         c.execute(text("TRUNCATE users, evidence CASCADE"))
-    monkeypatch.setenv("DPDP_DATABASE_URL", postgres_url)
+    monkeypatch.setenv("DPDP_DATABASE_URL", app_db_url)  # the check runs as the app
     yield engine
     engine.dispose()
 
@@ -104,7 +104,7 @@ def test_database_rows_are_checked_but_not_the_accounts(dburl, tmp_path, capsys)
     assert "ana@" not in out and "owner@" not in out
 
 
-def test_a_real_scan_of_a_fake_site_is_clean(fake_web, tmp_path):
+def test_sec_evid_03_a_real_scan_of_a_fake_site_is_clean(fake_web, tmp_path):
     """Our own collector's output must pass: no false alarm on what it stores."""
     from test_collector import options
     from test_fakesites import home

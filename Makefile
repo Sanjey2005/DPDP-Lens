@@ -5,7 +5,7 @@ ENV_FILE ?= .env
 RETAIN ?= 90d
 UV_RUN = uv run $(if $(wildcard $(ENV_FILE)),--env-file $(ENV_FILE))
 
-.PHONY: checks deps-audit secret-scan evidence-check retention-check purge-old
+.PHONY: checks deps-audit secret-scan evidence-check retention-check purge-old security-report
 
 checks: deps-audit secret-scan evidence-check retention-check
 
@@ -27,3 +27,8 @@ retention-check:
 # Deletes the evidence of scans older than RETAIN (audited). Not part of `checks`.
 purge-old:
 	$(UV_RUN) dpdp purge --older-than $(RETAIN)
+
+# Runs every security test and builds docs/security-status.md from that run (task 4.8).
+# Needs Docker: the database and the sandbox tests start their own throwaway containers.
+security-report:
+	uv run python scripts/security_report.py

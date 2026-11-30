@@ -32,13 +32,13 @@ A refusal (bad URL, deny list, daily limit, wrong password, bad invite, too many
 
 | Test | Shows |
 |---|---|
-| `test_a_signed_out_visitor_is_sent_to_sign_in` | every scan page redirects to sign-in; a signed-out form post queues nothing |
+| `test_sec_abuse_03_a_signed_out_visitor_is_sent_to_sign_in` | every scan page redirects to sign-in; a signed-out form post queues nothing |
 | `test_sign_up_sign_out_and_sign_in_through_the_forms` | the forms work; wrong password, bad invite and short password show the error |
-| `test_another_users_scan_page_is_not_found` | user B gets 404 on A's progress and report pages, the same page as a made-up id, audited as `not-found` |
-| `test_a_form_post_without_the_csrf_token_is_refused` | no token or a wrong token: 403, no scan, a `csrf-refused` row; sign-in and sign-out too |
+| `test_sec_iso_01_another_users_scan_page_is_not_found` | user B gets 404 on A's progress and report pages, the same page as a made-up id, audited as `not-found` |
+| `test_sec_auth_04_a_form_post_without_the_csrf_token_is_refused` | no token or a wrong token: 403, no scan, a `csrf-refused` row; sign-in and sign-out too |
 | `test_submission_refusals_come_back_as_the_form_with_the_apis_message` | request forgery and the daily limit reach the page with the API's message and audit rows |
 | `test_sec_xss_03_hostile_report_through_the_report_page` | a report full of script payloads and hostile evidence paths: no script, no `on*` or `style` attribute, links only to our own paths and this scan's two files, payloads shown as text |
-| `test_every_page_carries_the_strict_headers_and_no_script` | the headers on each page, the CSS, the API, a 404 and a refused post; `/docs` is gone |
+| `test_sec_xss_01_every_page_carries_the_strict_headers_and_no_script` | the headers on each page, the CSS, the API, a 404 and a refused post; `/docs` is gone |
 | `test_a_full_scan_is_started_and_read_in_the_browser` | end to end in Chromium: sign up with an invite, sign out, sign in, submit the hostile fake site `injection.test`, watch progress reload until done, open the report, find it in my scans. A real worker scans through the fake web. A hook (`window.__xss`) would notice if the site's script ever ran; no dialog, no script element, no `on*` attribute; every response from the app has the CSP |
 
 The end-to-end test runs uvicorn in a thread on a free local port, one real worker in another thread, and the throwaway database; the user's browser talks only to the app, the worker's browser only to the fake web.

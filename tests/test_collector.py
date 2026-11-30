@@ -9,6 +9,7 @@ import itertools
 import json
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from fakesites.server import COOKIE_SENTINEL, FakeWeb, load_sites, load_trackers
@@ -154,7 +155,7 @@ def test_no_request_leaves_the_machine(scans):
             assert {r["host"] for r in visit["requests"]} <= known
 
 
-def test_query_values_are_dropped(scans):
+def test_sec_evid_03_query_values_are_dropped(scans):
     _, folders = scans
     urls = [r["url"] for r in runtime(folders["no-banner"])["visits"][0]["requests"]]
     assert "https://www.google-analytics.com/collect?page=" in urls
@@ -205,7 +206,7 @@ def test_sec_scan_04_site_deadline(fake_web, tmp_path):
     assert [h.path for h in hits(fake_web, "compliant")].count("/privacy") == 0
 
 
-def test_sec_scan_05_and_06_no_typing_no_submit_no_dangerous_clicks(fake_web, tmp_path):
+def test_sec_scan_05_06_and_07_no_typing_no_submit_no_dangerous_clicks(fake_web, tmp_path):
     with Collector(home("traps"), tmp_path, **options(fake_web)) as c:
         visit = c.visit(home("traps"))
         page = visit.page
@@ -576,3 +577,49 @@ def test_a_robots_txt_refused_as_forgery_is_not_fetched_again(tmp_path):
     assert c.robots_allows("http://a.test/two") is False
     assert fetched == ["http://a.test"]
     assert c.robots["http://a.test"] == {"status": None, "rules": None}
+
+
+# --- task 4.8: the rows that had no test of their own ---
+
+
+def test_sec_brw_02_each_scan_gets_a_fresh_browser_and_no_cookie_carries_over(
+    fake_web, tmp_path
+):
+    """Two scans in a row: each its own Playwright driver and browser, and a cookie the
+    first scan's browser held is not in the second's."""
+    with Collector(home("compliant"), tmp_path / "1", **options(fake_web)) as first:
+        visit = first.visit(home("compliant"))
+        visit.context.add_cookies(
+            [{"name": "carried", "value": "x", "url": home("compliant")}]
+        )
+        assert "carried" in {c["name"] for c in visit.context.cookies()}
+        one = (first._driver, first.browser, first.proxy["username"])
+    with Collector(home("compliant"), tmp_path / "2", **options(fake_web)) as second:
+        visit = second.visit(home("compliant"))
+        names = {c["name"] for c in visit.context.cookies()}
+        two = (second._driver, second.browser, second.proxy["username"])
+        # A fresh context for every visit, too: the next visit starts with no cookie.
+        assert not second.visit("https://compliant.test/privacy").context.cookies()
+    assert "carried" not in names and names  # the site's own cookies, set again
+    assert one[0] and one[0].isdisjoint(two[0]) and one[1] is not two[1]
+    assert not one[1].is_connected()  # the first browser is closed
+    assert one[2] != two[2]  # and each scan has its own proxy user name
+
+
+def test_sec_audit_03_the_action_log_lists_every_load_and_click(fake_web, tmp_path):
+    """The scanner's own log: every page load the site saw and every click, nothing
+    more (the worker stores it as the scan's evidence, actions.json)."""
+    with Collector(home("compliant"), tmp_path, **options(fake_web)) as c:
+        visit = c.visit(home("compliant"))
+        banner = visit.page.get_by_role("dialog", name="Cookie consent")
+        assert visit.click_consent(banner.get_by_role("button", name="Accept all"),
+                                   banner=banner)  # fmt: skip
+        assert visit.follow_link(visit.page.locator("footer a"))
+    actions = json.loads((tmp_path / "actions.json").read_text("utf-8"))
+    loads = [a["url"] for a in actions if a["action"] == "load"]
+    # Documents only: the site also saw the pages' own scripts and images.
+    pages = [h.path for h in hits(fake_web, "compliant") if "." not in h.path]
+    assert [urlsplit(u).path for u in loads] == pages == ["/", "/privacy"]
+    assert [a["action"] for a in actions].count("click") == 1
+    assert [a["action"] for a in actions if a["action"] == "robots"] == ["robots"]
+    assert {a["action"] for a in actions} <= {"robots", "load", "click", "follow link"}

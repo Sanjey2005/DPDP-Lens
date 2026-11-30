@@ -6,34 +6,34 @@ pipeline with a real browser against the fake sites. None touches a real website
 
 import hashlib
 import itertools
+import json
 import multiprocessing
 import os
+import re
 import signal
 import threading
 import time
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import worker_stubs
+from conftest import as_owner
 from fakesites.server import FakeWeb
 from sqlalchemy import create_engine, text
 
 from dpdp_lens import db
 from dpdp_lens.collect import Limits
-from dpdp_lens.worker import Worker, cancel, enqueue, keep_file
+from dpdp_lens.worker import Worker, cancel, enqueue, keep_file, proxy_user
 
 FAST = {"heartbeat_s": 0.2, "poll_s": 0.1, "site_gap_s": 0, "backoff_s": 0}
 
 
 @pytest.fixture
-def dburl(postgres_url):
-    db.upgrade(postgres_url)
-    engine = create_engine(postgres_url)
-    with engine.begin() as c:
-        c.execute(text("TRUNCATE users, evidence CASCADE"))
-    yield postgres_url
-    engine.dispose()
+def dburl(postgres_url, app_db_url):
+    """The app's own account: workers run as it (migration 0003)."""
+    as_owner(postgres_url, "TRUNCATE users, evidence CASCADE")
+    return app_db_url
 
 
 def sql(url, query, **params):
@@ -95,7 +95,7 @@ def alive(pid):
     return state != "Z"
 
 
-def test_eight_workers_take_each_job_once(dburl, tmp_path):
+def test_sec_queue_05_eight_workers_take_each_job_once(dburl, tmp_path):
     # 24 sites with one job each, and one busy site with 4 jobs.
     targets = [f"https://site{i}.test/" for i in range(24)] + ["https://busy.test/"] * 4
     add_scans(dburl, targets)
@@ -146,7 +146,7 @@ def test_eight_workers_take_each_job_once(dburl, tmp_path):
     assert not list(tmp_path.glob("scan-*"))  # scan folders cleaned up
 
 
-def test_killed_worker_job_is_picked_up_again(dburl, tmp_path):
+def test_sec_queue_03_killed_worker_job_is_picked_up_again(dburl, tmp_path):
     # A normal limit: a 1 s one also bound worker-b's own attempt, and a spawned child
     # can take longer than that just to start on a loaded machine.
     [scan] = add_scans(dburl, ["https://killed.test/"], time_limit_seconds=30)
@@ -174,7 +174,7 @@ def test_killed_worker_job_is_picked_up_again(dburl, tmp_path):
     assert scan_row(dburl, scan)["status"] == "done"
 
 
-def test_blocked_requests_reach_the_audit_log_even_when_the_scan_fails(dburl, tmp_path):
+def test_sec_ssrf_01_blocked_requests_reach_the_audit_log_even_when_the_scan_fails(dburl, tmp_path):
     """Task 2.6: the collector's blocked.jsonl becomes request-blocked rows, actor the
     scan's owner, target the scan; only known words, never a URL or a site name."""
     [scan] = add_scans(dburl, ["https://rebind.example.test/"], max_attempts=1)
@@ -196,7 +196,32 @@ def test_blocked_requests_reach_the_audit_log_even_when_the_scan_fails(dburl, tm
     assert "example.test" not in str(rows) and "169.254" not in str(rows)
 
 
-def test_failed_attempt_is_retried_with_backoff_then_fails(dburl, tmp_path):
+def test_sec_ssrf_08_proxy_only_refusals_reach_the_scans_audit_rows(
+    dburl, tmp_path, monkeypatch
+):
+    """Task 4.8: a refusal only the proxy saw (an HTTPS sub-resource, a WebSocket) is
+    linked to its scan by the proxy user name, and becomes that scan's audit row; an
+    earlier attempt's lines, other scans' lines and what the collector already recorded
+    are not written again."""
+    log = tmp_path / "refused.jsonl"
+    [scan] = add_scans(dburl, ["https://shop.example.test/"])
+    me = proxy_user(scan)
+    log.write_text(json.dumps({"user": me, "method": "CONNECT", "url": "old.test:443",
+                               "refused": "port"}) + "\n")  # before this attempt  # fmt: skip
+    monkeypatch.setenv("DPDP_PROXY_REFUSALS", str(log))
+    Worker(dburl, tmp_path / "root", scan=worker_stubs.proxy_log_scan, **FAST).run_once()
+    rows = sql(dburl, "SELECT detail FROM audit_log WHERE action = 'request-blocked'"
+               " AND target = :s ORDER BY id", s=scan)  # fmt: skip
+    assert [r["detail"] for r in rows] == [
+        {"reason": "private-address", "stage": "proxy", "kind": "robots"},
+        {"reason": "private-address", "stage": "proxy", "kind": "tunnel"},
+        {"reason": "internal-name", "stage": "proxy", "kind": "subresource"},
+    ]
+    assert "example.test" not in str(rows)
+    assert re.fullmatch(r"scan-[0-9a-f]{32}", me) and me == f"scan-{UUID(scan).hex}"
+
+
+def test_sec_queue_04_failed_attempt_is_retried_with_backoff_then_fails(dburl, tmp_path):
     [scan] = add_scans(dburl, ["https://broken.test/"], max_attempts=2)
     w = Worker(dburl, tmp_path, scan=worker_stubs.broken_scan,
                **{**FAST, "backoff_s": 60})  # fmt: skip
@@ -220,7 +245,7 @@ def test_failed_attempt_is_retried_with_backoff_then_fails(dburl, tmp_path):
     assert s["status"] == "failed" and "the fake scan broke" in s["failure_reason"]
 
 
-def test_time_limit_stops_a_hanging_scan(dburl, tmp_path):
+def test_sec_scan_04_time_limit_stops_a_hanging_scan(dburl, tmp_path):
     [scan] = add_scans(
         dburl, ["https://hangs.test/"], time_limit_seconds=1, max_attempts=1
     )
@@ -517,7 +542,7 @@ def full_scan_loads(web, tmp_path_factory):
     return len(page_loads(web)) - before
 
 
-def test_evidence_cap_stops_the_scan_and_fails_it(
+def test_sec_evid_02_evidence_cap_stops_the_scan_and_fails_it(
     dburl, tmp_path, web, full_scan_loads
 ):
     [scan] = add_scans(dburl, ["https://compliant.test/"])
@@ -533,3 +558,81 @@ def test_evidence_cap_stops_the_scan_and_fails_it(
     assert not sql(dburl, "SELECT 1 FROM verdicts WHERE scan_id = :s", s=scan)
     assert not sql(dburl, "SELECT 1 FROM pages WHERE scan_id = :s", s=scan)
     assert 0 < loads < full_scan_loads / 2  # stopped part way
+
+
+def test_sec_queue_06_two_users_one_site_scans_wait_their_turn(dburl, tmp_path):
+    """T30: two users submit the same site. Each gets a scan and job of their own (no
+    reuse of another user's), and the second waits the 3-second site gap after the
+    first, whichever worker takes it."""
+    [mine] = add_scans(dburl, ["https://shared.test/"])
+    [theirs] = add_scans(dburl, ["https://shared.test/"])
+    owners = sql(dburl, "SELECT DISTINCT user_id FROM scans WHERE id IN (:a, :b)",
+                 a=mine, b=theirs)  # fmt: skip
+    assert len(owners) == 2
+    one, two = (Worker(dburl, tmp_path, name=n, scan=worker_stubs.quick_scan,
+                       **{**FAST, "site_gap_s": 3}) for n in ("w1", "w2"))  # fmt: skip
+    assert one.run_once()
+    assert two.claim() is None  # the site is in its gap
+    time.sleep(3.2)
+    assert two.run_once()
+    rows = sql(dburl, "SELECT j.scan_id, j.status, s.started_at, j.finished_at"
+               " FROM jobs j JOIN scans s ON s.id = j.scan_id"
+               " WHERE j.site_host = 'shared.test' ORDER BY j.finished_at")  # fmt: skip
+    assert {str(r["scan_id"]) for r in rows} == {mine, theirs}
+    assert all(r["status"] == "done" for r in rows)
+    assert (rows[1]["started_at"] - rows[0]["finished_at"]).total_seconds() >= 3
+
+
+def _proxy_log_rows(dburl, scan, action):
+    return [r["detail"] for r in sql(dburl, "SELECT detail FROM audit_log WHERE action = :a"
+                                     " AND target = :s ORDER BY id", a=action, s=scan)]  # fmt: skip
+
+
+def test_sec_ssrf_08_the_refusal_log_is_emptied_only_when_no_scan_reads_it(
+    dburl, tmp_path, monkeypatch
+):
+    """Review of 4.8: the 64 MB log must not fill for good. Over ROTATE_BYTES, the worker
+    that finishes empties it, but not while another scan holds it (shared lock)."""
+    from dpdp_lens import worker as worker_module
+    from dpdp_lens.db import PROXY_LOG_LOCK
+
+    log = tmp_path / "refused.jsonl"
+    log.write_text("")
+    monkeypatch.setenv("DPDP_PROXY_REFUSALS", str(log))
+    monkeypatch.setattr(worker_module, "ROTATE_BYTES", 10)
+    w = Worker(dburl, tmp_path / "root", scan=worker_stubs.proxy_log_scan, **FAST)
+    held = create_engine(dburl)
+    with held.connect() as other:  # another worker's scan is reading the log
+        other.execute(text("SELECT pg_advisory_lock_shared(:k)"), {"k": PROXY_LOG_LOCK})
+        [first] = add_scans(dburl, ["https://one.test/"], max_attempts=1)
+        assert w.run_once()
+        assert log.stat().st_size > 10  # kept: the other scan still needs its lines
+        other.execute(text("SELECT pg_advisory_unlock_all()"))
+    held.dispose()
+    [second] = add_scans(dburl, ["https://two.test/"], max_attempts=1)
+    assert w.run_once()
+    assert log.stat().st_size == 0  # nobody else reading: emptied
+    for scan in (first, second):  # each scan's own rows were read first
+        assert {"stage": "proxy", "kind": "tunnel", "reason": "private-address"} in (
+            _proxy_log_rows(dburl, scan, "request-blocked"))  # fmt: skip
+        assert _proxy_log_rows(dburl, scan, "proxy-log-incomplete") == []
+
+
+def test_sec_ssrf_08_a_scan_that_may_have_lost_refusals_says_so(
+    dburl, tmp_path, monkeypatch
+):
+    """Never silent: a full log (Squid drops lines) or one emptied during the scan gives
+    the scan a proxy-log-incomplete row."""
+    from dpdp_lens import worker as worker_module
+
+    log = tmp_path / "refused.jsonl"
+    log.write_text('{"user": "scan-00", "refused": "-"}\n')
+    monkeypatch.setenv("DPDP_PROXY_REFUSALS", str(log))
+    [emptied] = add_scans(dburl, ["https://emptied.test/"], max_attempts=1)
+    Worker(dburl, tmp_path / "r1", scan=worker_stubs.emptied_log_scan, **FAST).run_once()
+    assert _proxy_log_rows(dburl, emptied, "proxy-log-incomplete") == [{"reason": "rotated"}]
+    monkeypatch.setattr(worker_module, "log_full", lambda path: True)
+    [full] = add_scans(dburl, ["https://full.test/"], max_attempts=1)
+    Worker(dburl, tmp_path / "r2", scan=worker_stubs.proxy_log_scan, **FAST).run_once()
+    assert _proxy_log_rows(dburl, full, "proxy-log-incomplete") == [{"reason": "full"}]
+    assert len(_proxy_log_rows(dburl, full, "request-blocked")) == 3  # what was there

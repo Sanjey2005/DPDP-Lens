@@ -28,8 +28,13 @@ ACTIONS = frozenset(
         # A request of a scan that was refused as request forgery (task 2.6). Actor: the
         # scan's owner; target: the scan id; detail: reason, stage (collector or proxy;
         # the API's own refusals are scan-refused), kind (navigation, redirect, websocket,
-        # subresource or robots) and address_type (when known).
+        # subresource, robots, or tunnel: a CONNECT seen only in the proxy's log, task 4.8)
+        # and address_type (when known).
         "request-blocked",
+        # The proxy's refusal log may lack some of this scan's refusals (task 4.8): its
+        # volume was full (detail.reason: full) or it was emptied during the scan
+        # (rotated). Actor: the scan's owner; target: the scan id.
+        "proxy-log-incomplete",
         "not-found",  # not the user's scan, or no such scan or file; detail.route
         "report-viewed",  # target: the scan id
         "report-refused",  # the report is not ready yet; detail.reason: not-ready

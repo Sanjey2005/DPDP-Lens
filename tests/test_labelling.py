@@ -11,10 +11,11 @@ from datetime import datetime
 from uuid import uuid4
 
 import pytest
+from conftest import as_owner
 from test_report_page import Page, check, report
 from test_web_app import assert_strict_headers, browser, sign_up, sql, submit, token
 
-from dpdp_lens import db, site
+from dpdp_lens import site
 from dpdp_lens.api import create_app, labelling
 
 POLICY = "We collect your name and email address. Write to the officer to erase it."
@@ -37,12 +38,11 @@ VERDICTS = ["pass", "fail", "cannot determine", "not applicable"]
 
 @pytest.fixture
 def app(
-    postgres_url, tmp_path, monkeypatch
+    postgres_url, app_db_url, tmp_path, monkeypatch
 ):  # as in test_web_app: a throwaway database
-    db.upgrade(postgres_url)
     monkeypatch.setenv("DPDP_DENY_LIST", str(tmp_path / "deny-list.txt"))  # empty
-    app = create_app(postgres_url, evidence_root=str(tmp_path / "evidence"))
-    sql(app, "TRUNCATE users, evidence, sign_in_failures RESTART IDENTITY CASCADE")
+    app = create_app(app_db_url, evidence_root=str(tmp_path / "evidence"))
+    as_owner(postgres_url, "TRUNCATE users, evidence, sign_in_failures RESTART IDENTITY CASCADE")
     yield app
     app.state.engine.dispose()
 
@@ -192,7 +192,7 @@ def test_the_blind_page_is_built_without_the_report(app, labels):
     )
 
 
-def test_blind_text_is_escaped_and_there_is_no_script(app, labels):
+def test_sec_xss_01_blind_text_is_escaped_and_there_is_no_script(app, labels):
     a = sign_up(app, "a@example.test")
     hostile = '<script>alert(1)</script><img src=x onerror=alert(2)> "quoted"'
     scan = finished_scan(app, a, "https://test.test/", policy=hostile)
@@ -211,7 +211,7 @@ def blind_form(c, scan, **fields):
     return c.post(f"/label/{scan}/blind", data={"csrf_token": token(page), **fields})
 
 
-def test_a_site_is_labelled_blind_and_the_csv_has_one_row_per_check(app, labels):
+def test_sec_xss_05_a_site_is_labelled_blind_and_the_csv_has_one_row_per_check(app, labels):
     a = sign_up(app, "asha@example.test")
     scan = finished_scan(app, a, "https://test.test/")
     r = blind_form(a, scan, answer_N1="yes", found_N1=["policy", "page"], evidence_url_N1="https://test.test/",

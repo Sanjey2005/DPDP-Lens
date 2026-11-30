@@ -31,8 +31,8 @@ People label a site's checks in the browser instead of editing a CSV by hand. Si
 |---|---|
 | `test_blind_mode_shows_no_verdict_in_the_html_or_any_linked_resource` | strings planted in the report (title, fix, reason, basis, an evidence name) are absent from the blind HTML; no verdict word or value (pass, fail, cannot determine, not applicable, score, coverage, gap, "done well"...), no data attribute, handler or style; no link to a scan or report; every linked stylesheet and image is fetched and checked too; the same scan in assisted mode shows every planted string |
 | `test_the_blind_page_is_built_without_the_report` | a junk report does not matter, no report audit row |
-| `test_blind_text_is_escaped_and_there_is_no_script` | a hostile policy text is shown as text |
-| `test_a_site_is_labelled_blind_and_the_csv_has_one_row_per_check` | answers saved and read back from the CSV: columns, time, codebook version, `na` empty, spreadsheet guard, replace on re-save, prefilled form, bad answers refused |
+| `test_sec_xss_01_blind_text_is_escaped_and_there_is_no_script` | a hostile policy text is shown as text |
+| `test_sec_xss_05_a_site_is_labelled_blind_and_the_csv_has_one_row_per_check` | answers saved and read back from the CSV: columns, time, codebook version, `na` empty, spreadsheet guard, replace on re-save, prefilled form, bad answers refused |
 | `test_a_dev_site_is_labelled_assisted_right_or_wrong` | right, wrong with a correction, wrong without; the verdict comes from the database; blind and assisted rows sit side by side |
 | `test_the_mode_is_tied_to_the_sites_split` | test, study, unlisted, a subdomain, a missing sample file: assisted refused and nothing written |
 | `test_labelling_is_for_signed_in_owners_with_the_csrf_token` | signed out, someone else's scan, no or wrong token, unfinished scan |
