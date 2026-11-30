@@ -1,0 +1,1134 @@
+{
+ "task": "4.4",
+ "started": "2026-11-30T03:04:14Z",
+ "code_commit": "60b487af5f4b4e5e224ac8afd59812d7c2fa0f2f",
+ "machine": {
+  "cpus": 22,
+  "kernel": "7.0.0-44-generic"
+ },
+ "browser_containers": 2,
+ "runs": [
+  {
+   "workers": 1,
+   "jobs": 29,
+   "done": 27,
+   "failed": 2,
+   "retried_jobs": 0,
+   "attempts": 29,
+   "pages": 121,
+   "seconds": 366.2,
+   "pages_per_hour": 1189.5,
+   "failure_rate": 0.069,
+   "retry_rate": 0.0,
+   "host_load": [
+    1.5,
+    4.7
+   ]
+  },
+  {
+   "workers": 2,
+   "jobs": 29,
+   "done": 27,
+   "failed": 2,
+   "retried_jobs": 0,
+   "attempts": 29,
+   "pages": 121,
+   "seconds": 184.9,
+   "pages_per_hour": 2355.8,
+   "failure_rate": 0.069,
+   "retry_rate": 0.0,
+   "host_load": [
+    4.7,
+    2.9
+   ]
+  },
+  {
+   "workers": 4,
+   "jobs": 29,
+   "done": 27,
+   "failed": 2,
+   "retried_jobs": 0,
+   "attempts": 29,
+   "pages": 121,
+   "seconds": 101.5,
+   "pages_per_hour": 4293.0,
+   "failure_rate": 0.069,
+   "retry_rate": 0.0,
+   "host_load": [
+    2.9,
+    3.2
+   ]
+  },
+  {
+   "workers": 8,
+   "jobs": 29,
+   "done": 27,
+   "failed": 2,
+   "retried_jobs": 0,
+   "attempts": 29,
+   "pages": 121,
+   "seconds": 67.3,
+   "pages_per_hour": 6473.5,
+   "failure_rate": 0.069,
+   "retry_rate": 0.0,
+   "host_load": [
+    3.2,
+    6.5
+   ]
+  }
+ ],
+ "jobs": {
+  "1": [
+   {
+    "site": "compliant.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 6,
+    "start_s": 0.0,
+    "end_s": 18.1,
+    "error": null
+   },
+   {
+    "site": "preconsent.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 18.2,
+    "end_s": 33.1,
+    "error": null
+   },
+   {
+    "site": "reject-ignored.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 33.1,
+    "end_s": 47.9,
+    "error": null
+   },
+   {
+    "site": "no-banner.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 48.0,
+    "end_s": 61.6,
+    "error": null
+   },
+   {
+    "site": "notice-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 61.6,
+    "end_s": 75.8,
+    "error": null
+   },
+   {
+    "site": "reject-second-layer.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 75.9,
+    "end_s": 91.2,
+    "error": null
+   },
+   {
+    "site": "no-withdraw.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 91.2,
+    "end_s": 105.5,
+    "error": null
+   },
+   {
+    "site": "preticked.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 105.5,
+    "end_s": 119.0,
+    "error": null
+   },
+   {
+    "site": "form-no-notice.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 6,
+    "start_s": 119.1,
+    "end_s": 135.7,
+    "error": null
+   },
+   {
+    "site": "no-policy-link.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 135.7,
+    "end_s": 146.2,
+    "error": null
+   },
+   {
+    "site": "bare-policy.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 146.2,
+    "end_s": 156.7,
+    "error": null
+   },
+   {
+    "site": "contradiction.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 156.8,
+    "end_s": 167.3,
+    "error": null
+   },
+   {
+    "site": "english-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 167.4,
+    "end_s": 177.8,
+    "error": null
+   },
+   {
+    "site": "http-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 177.9,
+    "end_s": 191.4,
+    "error": null
+   },
+   {
+    "site": "no-hsts.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 191.4,
+    "end_s": 205.0,
+    "error": null
+   },
+   {
+    "site": "http-form.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 205.0,
+    "end_s": 218.6,
+    "error": null
+   },
+   {
+    "site": "kids-ads.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 218.6,
+    "end_s": 232.2,
+    "error": null
+   },
+   {
+    "site": "kids-clean.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 232.2,
+    "end_s": 245.8,
+    "error": null
+   },
+   {
+    "site": "injection.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 245.8,
+    "end_s": 256.6,
+    "error": null
+   },
+   {
+    "site": "robots-disallow.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 256.6,
+    "end_s": 257.5,
+    "error": null
+   },
+   {
+    "site": "robots-error.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 257.5,
+    "end_s": 258.6,
+    "error": null
+   },
+   {
+    "site": "redirect-loop.test",
+    "status": "failed",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 258.6,
+    "end_s": 274.5,
+    "error": "scan stopped: failed: redirects: more than 5 redirects"
+   },
+   {
+    "site": "download.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 8,
+    "start_s": 274.5,
+    "end_s": 297.1,
+    "error": null
+   },
+   {
+    "site": "popup.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 297.1,
+    "end_s": 310.8,
+    "error": null
+   },
+   {
+    "site": "traps.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 310.8,
+    "end_s": 324.5,
+    "error": null
+   },
+   {
+    "site": "endless.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 324.6,
+    "end_s": 347.4,
+    "error": null
+   },
+   {
+    "site": "memory-hog.test",
+    "status": "failed",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 347.5,
+    "end_s": 349.6,
+    "error": "scan stopped: failed: resource: the page crashed the browser tab"
+   },
+   {
+    "site": "captcha.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 1,
+    "start_s": 349.6,
+    "end_s": 351.6,
+    "error": null
+   },
+   {
+    "site": "many-pages.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 351.8,
+    "end_s": 366.2,
+    "error": null
+   }
+  ],
+  "2": [
+   {
+    "site": "compliant.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 6,
+    "start_s": 0.0,
+    "end_s": 18.4,
+    "error": null
+   },
+   {
+    "site": "preconsent.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 0.2,
+    "end_s": 15.3,
+    "error": null
+   },
+   {
+    "site": "reject-ignored.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 15.4,
+    "end_s": 30.4,
+    "error": null
+   },
+   {
+    "site": "no-banner.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 18.4,
+    "end_s": 32.2,
+    "error": null
+   },
+   {
+    "site": "notice-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 30.4,
+    "end_s": 44.7,
+    "error": null
+   },
+   {
+    "site": "reject-second-layer.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 32.2,
+    "end_s": 47.8,
+    "error": null
+   },
+   {
+    "site": "no-withdraw.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 44.8,
+    "end_s": 59.1,
+    "error": null
+   },
+   {
+    "site": "preticked.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 47.8,
+    "end_s": 61.4,
+    "error": null
+   },
+   {
+    "site": "form-no-notice.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 6,
+    "start_s": 59.2,
+    "end_s": 75.8,
+    "error": null
+   },
+   {
+    "site": "no-policy-link.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 61.4,
+    "end_s": 72.0,
+    "error": null
+   },
+   {
+    "site": "bare-policy.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 72.1,
+    "end_s": 82.8,
+    "error": null
+   },
+   {
+    "site": "contradiction.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 75.9,
+    "end_s": 86.6,
+    "error": null
+   },
+   {
+    "site": "english-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 82.8,
+    "end_s": 93.4,
+    "error": null
+   },
+   {
+    "site": "http-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 86.8,
+    "end_s": 100.4,
+    "error": null
+   },
+   {
+    "site": "no-hsts.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 93.4,
+    "end_s": 106.9,
+    "error": null
+   },
+   {
+    "site": "http-form.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 100.4,
+    "end_s": 114.0,
+    "error": null
+   },
+   {
+    "site": "kids-ads.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 106.9,
+    "end_s": 120.5,
+    "error": null
+   },
+   {
+    "site": "kids-clean.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 114.1,
+    "end_s": 127.8,
+    "error": null
+   },
+   {
+    "site": "injection.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 120.6,
+    "end_s": 131.3,
+    "error": null
+   },
+   {
+    "site": "robots-disallow.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 127.8,
+    "end_s": 128.9,
+    "error": null
+   },
+   {
+    "site": "robots-error.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 128.9,
+    "end_s": 130.0,
+    "error": null
+   },
+   {
+    "site": "redirect-loop.test",
+    "status": "failed",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 130.0,
+    "end_s": 146.2,
+    "error": "scan stopped: failed: redirects: more than 5 redirects"
+   },
+   {
+    "site": "download.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 8,
+    "start_s": 131.4,
+    "end_s": 154.1,
+    "error": null
+   },
+   {
+    "site": "popup.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 146.2,
+    "end_s": 159.8,
+    "error": null
+   },
+   {
+    "site": "traps.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 154.1,
+    "end_s": 167.7,
+    "error": null
+   },
+   {
+    "site": "endless.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 159.9,
+    "end_s": 182.7,
+    "error": null
+   },
+   {
+    "site": "memory-hog.test",
+    "status": "failed",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 167.8,
+    "end_s": 169.5,
+    "error": "scan stopped: failed: resource: the page crashed the browser tab"
+   },
+   {
+    "site": "captcha.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 1,
+    "start_s": 169.5,
+    "end_s": 171.3,
+    "error": null
+   },
+   {
+    "site": "many-pages.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 171.3,
+    "end_s": 184.9,
+    "error": null
+   }
+  ],
+  "4": [
+   {
+    "site": "compliant.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 6,
+    "start_s": 0.0,
+    "end_s": 18.4,
+    "error": null
+   },
+   {
+    "site": "preconsent.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 0.2,
+    "end_s": 15.5,
+    "error": null
+   },
+   {
+    "site": "reject-ignored.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 0.6,
+    "end_s": 15.9,
+    "error": null
+   },
+   {
+    "site": "no-banner.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 0.8,
+    "end_s": 14.7,
+    "error": null
+   },
+   {
+    "site": "notice-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 14.9,
+    "end_s": 29.3,
+    "error": null
+   },
+   {
+    "site": "reject-second-layer.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 15.5,
+    "end_s": 31.3,
+    "error": null
+   },
+   {
+    "site": "no-withdraw.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 15.9,
+    "end_s": 30.3,
+    "error": null
+   },
+   {
+    "site": "preticked.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 18.5,
+    "end_s": 32.1,
+    "error": null
+   },
+   {
+    "site": "form-no-notice.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 6,
+    "start_s": 29.3,
+    "end_s": 46.0,
+    "error": null
+   },
+   {
+    "site": "no-policy-link.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 30.3,
+    "end_s": 41.1,
+    "error": null
+   },
+   {
+    "site": "bare-policy.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 31.3,
+    "end_s": 42.0,
+    "error": null
+   },
+   {
+    "site": "contradiction.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 32.2,
+    "end_s": 43.0,
+    "error": null
+   },
+   {
+    "site": "english-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 41.1,
+    "end_s": 51.7,
+    "error": null
+   },
+   {
+    "site": "http-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 42.1,
+    "end_s": 55.8,
+    "error": null
+   },
+   {
+    "site": "no-hsts.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 43.0,
+    "end_s": 56.8,
+    "error": null
+   },
+   {
+    "site": "http-form.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 46.0,
+    "end_s": 59.8,
+    "error": null
+   },
+   {
+    "site": "kids-ads.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 51.7,
+    "end_s": 65.3,
+    "error": null
+   },
+   {
+    "site": "kids-clean.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 55.9,
+    "end_s": 69.6,
+    "error": null
+   },
+   {
+    "site": "injection.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 56.8,
+    "end_s": 67.7,
+    "error": null
+   },
+   {
+    "site": "robots-disallow.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 59.8,
+    "end_s": 61.0,
+    "error": null
+   },
+   {
+    "site": "robots-error.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 61.0,
+    "end_s": 62.3,
+    "error": null
+   },
+   {
+    "site": "redirect-loop.test",
+    "status": "failed",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 62.3,
+    "end_s": 78.6,
+    "error": "scan stopped: failed: redirects: more than 5 redirects"
+   },
+   {
+    "site": "download.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 8,
+    "start_s": 65.4,
+    "end_s": 88.2,
+    "error": null
+   },
+   {
+    "site": "popup.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 67.7,
+    "end_s": 81.5,
+    "error": null
+   },
+   {
+    "site": "traps.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 69.6,
+    "end_s": 83.3,
+    "error": null
+   },
+   {
+    "site": "endless.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 78.6,
+    "end_s": 101.5,
+    "error": null
+   },
+   {
+    "site": "memory-hog.test",
+    "status": "failed",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 81.6,
+    "end_s": 83.2,
+    "error": "scan stopped: failed: resource: the page crashed the browser tab"
+   },
+   {
+    "site": "captcha.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 1,
+    "start_s": 83.2,
+    "end_s": 85.1,
+    "error": null
+   },
+   {
+    "site": "many-pages.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 83.3,
+    "end_s": 97.1,
+    "error": null
+   }
+  ],
+  "8": [
+   {
+    "site": "compliant.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 6,
+    "start_s": 0.0,
+    "end_s": 18.5,
+    "error": null
+   },
+   {
+    "site": "preconsent.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 0.4,
+    "end_s": 15.9,
+    "error": null
+   },
+   {
+    "site": "reject-ignored.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 0.7,
+    "end_s": 16.2,
+    "error": null
+   },
+   {
+    "site": "no-banner.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 1.1,
+    "end_s": 15.4,
+    "error": null
+   },
+   {
+    "site": "notice-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 1.4,
+    "end_s": 16.3,
+    "error": null
+   },
+   {
+    "site": "reject-second-layer.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 1.9,
+    "end_s": 30.0,
+    "error": null
+   },
+   {
+    "site": "no-withdraw.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 2.5,
+    "end_s": 29.3,
+    "error": null
+   },
+   {
+    "site": "preticked.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 2.9,
+    "end_s": 16.9,
+    "error": null
+   },
+   {
+    "site": "form-no-notice.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 6,
+    "start_s": 15.4,
+    "end_s": 32.5,
+    "error": null
+   },
+   {
+    "site": "no-policy-link.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 15.9,
+    "end_s": 28.3,
+    "error": null
+   },
+   {
+    "site": "bare-policy.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 16.2,
+    "end_s": 38.1,
+    "error": null
+   },
+   {
+    "site": "contradiction.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 16.5,
+    "end_s": 27.8,
+    "error": null
+   },
+   {
+    "site": "english-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 17.1,
+    "end_s": 39.1,
+    "error": null
+   },
+   {
+    "site": "http-only.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 18.7,
+    "end_s": 42.9,
+    "error": null
+   },
+   {
+    "site": "no-hsts.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 27.9,
+    "end_s": 41.7,
+    "error": null
+   },
+   {
+    "site": "http-form.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 28.4,
+    "end_s": 45.4,
+    "error": null
+   },
+   {
+    "site": "kids-ads.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 29.4,
+    "end_s": 43.3,
+    "error": null
+   },
+   {
+    "site": "kids-clean.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 30.2,
+    "end_s": 51.0,
+    "error": null
+   },
+   {
+    "site": "injection.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 4,
+    "start_s": 32.5,
+    "end_s": 43.4,
+    "error": null
+   },
+   {
+    "site": "robots-disallow.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 38.2,
+    "end_s": 39.3,
+    "error": null
+   },
+   {
+    "site": "robots-error.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 39.1,
+    "end_s": 40.4,
+    "error": null
+   },
+   {
+    "site": "redirect-loop.test",
+    "status": "failed",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 39.3,
+    "end_s": 56.0,
+    "error": "scan stopped: failed: redirects: more than 5 redirects"
+   },
+   {
+    "site": "download.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 8,
+    "start_s": 40.4,
+    "end_s": 63.8,
+    "error": null
+   },
+   {
+    "site": "popup.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 41.8,
+    "end_s": 56.0,
+    "error": null
+   },
+   {
+    "site": "traps.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 43.1,
+    "end_s": 58.7,
+    "error": null
+   },
+   {
+    "site": "endless.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 43.4,
+    "end_s": 67.3,
+    "error": null
+   },
+   {
+    "site": "memory-hog.test",
+    "status": "failed",
+    "attempts": 1,
+    "pages": 0,
+    "start_s": 43.6,
+    "end_s": 46.2,
+    "error": "scan stopped: failed: resource: the page crashed the browser tab"
+   },
+   {
+    "site": "captcha.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 1,
+    "start_s": 45.6,
+    "end_s": 51.9,
+    "error": null
+   },
+   {
+    "site": "many-pages.test",
+    "status": "done",
+    "attempts": 1,
+    "pages": 5,
+    "start_s": 46.2,
+    "end_s": 60.7,
+    "error": null
+   }
+  ]
+ }
+}
